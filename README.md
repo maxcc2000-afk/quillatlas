@@ -40,9 +40,9 @@ Rebuild after edits. For Cloudflare Pages, use the repository root, production b
 
 ## How distances work
 
-Quill uses the shortest great-circle path on a sphere of radius 6,371.0088 km. A city qualifies when its distance from the center differs from the selected radius by at most the buffer. A precomputed vector index screens out distant places before the exact calculation. The test compares this search with a full scan, including polar and date-line cases.
+Quill uses the shortest great-circle path on a sphere of radius 6,371.0088 km. A city qualifies when its distance from the center differs from the selected radius by the set buffer. A precomputed vector index screens out distant places before the exact calculation. The test compares each search with a full scan, including polar and date-line cases.
 
-Flight estimates assume constant cruise speed. They omit wind, routing, taxi time and climb or descent. Time zones use simplified boundaries and browser time rules. City populations cover different years and administrative areas. See [sources and limitations](DATA.md).
+Flight estimates assume constant cruise speed while omitting wind, routing, taxi time and climb or descent. Time zones use simplified boundaries and browser time rules. City populations cover different years and administrative areas. See [sources and limitations](DATA.md) for more information.
 
 ## Reuse
 
