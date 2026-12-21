@@ -1,5 +1,7 @@
 # Quill - Distance Atlas
 
+**[Open the live atlas](https://quillatlas.pages.dev/)**
+
 How far could you fly from Philadelphia in two hours? Which cities sit just inside that radius? Quill is an interactive distance atlas for exploring questions like these on a globe and eight flat projections.
 
 ![A 2,000-mile ring around Philadelphia with Chihuahua highlighted in the nearby cities list](docs/atlas.png)
