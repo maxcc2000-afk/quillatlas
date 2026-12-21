@@ -1,2 +1,47 @@
-# quillatlas
-Quill - Distance Atlas | Explore great-circle distances, compare rings, and find nearby cities on an interactive globe.
+# Quill - Distance Atlas
+
+How far could you fly from Philadelphia in two hours? Which cities sit just inside that radius? Quill is an interactive distance atlas for exploring questions like these on a globe and eight flat projections.
+
+![A 2,000-mile ring around Philadelphia with Chihuahua highlighted in the nearby cities list](docs/atlas.png)
+
+## Try it
+
+1. Choose **Rings** and search for a city, airport code or latitude and longitude. Add up to three radii around each of two centers.
+2. Open **Cities near the ring**. Select a ring, adjust the search band and hover over a result to locate it. The list ranks places by reported population across sources.
+3. Switch to **Measure** to compare two endpoints. Enable the clock on the map toolbar and open **Flight time estimate** to try a local departure time.
+4. Export PNG or SVG for a presentation, or GeoJSON points and lines for GIS. On a hosted copy, **Share** creates a link containing map settings and locations. Review those locations before sharing.
+
+## Run locally
+
+Install Node.js 22 or newer. From the repository root run
+
+```sh
+node build.cjs
+node tests/city-index.cjs
+```
+
+Open **dist/index.html** in a browser. The build needs no package installation, database or API key. Geography, airport and population data are bundled for offline use.
+
+## Edit and publish
+
+| File | Purpose |
+| --- | --- |
+| src/template.html and src/style.css | Page structure, labels and themes |
+| src/app.js | Map rendering, projections, location search and ring controls |
+| src/city-index.js and src/explore.js | Nearby city search, highlights, intersections and distance bands |
+| src/extras.js | Time zones, coordinates and flight clocks |
+| src/controls.js and src/events.js | Input, undo, full screen, tour and sharing |
+| src/exports.js | Vector and GIS downloads |
+| data/ and vendor/ | Geographic snapshots, libraries and notices |
+
+Rebuild after edits. For Cloudflare Pages, use the repository root, production branch **main**, no framework preset, build command **node build.cjs** and output directory **dist**. Only publish the generated directory. Use a separate branch for preview changes.
+
+## How distances work
+
+Quill uses the shortest great-circle path on a sphere of radius 6,371.0088 km. A city qualifies when its distance from the center differs from the selected radius by at most the buffer. A precomputed vector index screens out distant places before the exact calculation. The test compares this search with a full scan, including polar and date-line cases.
+
+Flight estimates assume constant cruise speed. They omit wind, routing, taxi time and climb or descent. Time zones use simplified boundaries and browser time rules. City populations cover different years and administrative areas. See [sources and limitations](DATA.md).
+
+## Reuse
+
+Original code is available under the [MIT License](LICENSE). Keep the separate notices and attribution for third-party code and datasets when redistributing the atlas.

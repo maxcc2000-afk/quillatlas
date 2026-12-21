@@ -1,0 +1,188 @@
+function rotate(p, a, b) {
+  const vec = ([l, t]) => [
+      Math.cos(l * D) * Math.cos(t * D),
+      Math.sin(l * D) * Math.cos(t * D),
+      Math.sin(t * D),
+    ],
+    cross = ([x, y, z], [u, v, w]) => [y * w - z * v, z * u - x * w, x * v - y * u],
+    dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0);
+  let u = vec(a),
+    v = vec(b),
+    k = cross(u, v),
+    c = dot(u, v),
+    x = vec(p),
+    y = cross(k, x),
+    q = x.map((n, i) => n * c + y[i] + (k[i] * dot(k, x)) / Math.max(1e-12, 1 + c));
+  return point([Math.atan2(q[1], q[0]) / D, Math.atan2(q[2], Math.hypot(q[0], q[1])) / D]);
+}
+function pos(e) {
+  let box = canvas.getBoundingClientRect(),
+    x = e.clientX - box.left,
+    y = e.clientY - box.top;
+  return [x, y, inverse(x, y)];
+}
+canvas.onpointerdown = (e) => {
+  if (drag) return;
+  let [x, y, p] = pos(e);
+  if (!p) return;
+  if (hoverCross(x, y)) return;
+  canvas.setPointerCapture(e.pointerId);
+  let key = marks.find((m) => Math.hypot(x - m[1], y - m[2]) < 17)?.[0];
+  if (!key && !s.mode) {
+    for (let k of s.c ? [0, 1] : [0])
+      for (let [i, m] of (k ? s.r2 : s.r).entries()) {
+        let q = dest(k ? s.c : s.a, m, k ? -1.15 : 1.15);
+        if (onMap(q)) {
+          let [u, v] = projection(q);
+          if (Math.hypot(x - u, y - v) < 13) key = 'ring' + k + i;
+        }
+      }
+  }
+  if (
+    !key &&
+    s.mode &&
+    s.locked &&
+    paths.some((line) => line.some((q) => d3.geoDistance(p, q) * r < 15))
+  )
+    key = 'move';
+  drag = { x, y, p, key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
+};
+canvas.onpointermove = (e) => {
+  if (!drag) {
+    let [x, y] = pos(e);
+    hoverCross(x, y);
+    return;
+  }
+  if (drag.id !== e.pointerId) return;
+  let [x, y, p] = pos(e),
+    dx = x - drag.x,
+    dy = y - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true;
+  if (!drag.key) {
+    s.center = [
+      ((((drag.center[0] - dx / r / D) % 360) + 540) % 360) - 180,
+      clamp(drag.center[1] + dy / r / D, -90, 90),
+    ];
+  } else if (p) {
+    if (drag.key.startsWith('ring')) {
+      let k = +drag.key[4],
+        i = +drag.key[5];
+      $('slide' + k + '-' + i).moveRing(dist(k ? s.c : s.a, p));
+    } else if (drag.key === 'move' || (s.mode && s.locked && drag.key === 'a')) {
+      s.a = rotate(drag.a, drag.p, p);
+      s.b = rotate(drag.b, drag.p, p);
+    } else place(drag.key, point(p), false);
+    if ($('value')) $('value').textContent = fmt(lengthM());
+  }
+  queue();
+};
+canvas.onpointerup = (e) => {
+  if (drag?.id !== e.pointerId) return;
+  let p = pos(e)[2];
+  if (!drag.moved && p && !drag.key) {
+    place(target, point(p), false);
+    if (s.mode && !s.locked) target = target === 'a' ? 'b' : 'a';
+  }
+  drag = null;
+  ui();
+};
+canvas.onpointercancel = () => {
+  drag = null;
+  ui();
+};
+function zoom(k) {
+  s.z = clamp(s.z * k, 0.6, 16);
+  queue();
+}
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  zoom(Math.exp(-e.deltaY * 0.0015));
+};
+$('plus').onclick = () => zoom(1.35);
+$('minus').onclick = () => zoom(1 / 1.35);
+$('home').onclick = focusMap;
+$('rings').onclick = () => {
+  s.mode = 0;
+  target = 'a';
+  ui();
+};
+$('measure').onclick = () => {
+  if (!s.mode && s.locked) s.b = point(dest(s.a, lengthM(), bearing(s.a, s.b)));
+  if (!s.mode) seedMeasure();
+  s.mode = 1;
+  target = 'a';
+  ui();
+};
+$('reset').onclick = () => {
+  $('scheduled').checked = false;
+  let { mode, theme, proj } = s;
+  s = { ...start(), mode, theme, proj };
+  if (mode) seedMeasure();
+  target = 'a';
+  focusMap();
+  ui();
+};
+$('about').onclick = () => {
+  $('info').innerHTML =
+    '<h2>About Quill</h2><div class="aboutBody"><p>Distances follow the shortest path on a sphere with a mean Earth radius of 6,371.0088 km. Actual flights may follow longer routes.</p><h3>Place search</h3><p>Airport data is an offline snapshot, not a live schedule. Search 7,342 places and 4,332 airports marked for scheduled service by OurAirports (ourairports.com/data). Use an airport name, IATA, ICAO or local code or enter latitude, longitude. At opposite points more than one shortest path exists.</p><h3>Map and distances</h3><p>1 nautical mile = 1.852 km ≈ 1.151 miles. Geography, water, administrative boundaries and places from Natural Earth.</p><h3>Population sources</h3><p>City populations use <a href="https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/cities/totals/sub-est2025.csv">U.S. Census Bureau 2025 place estimates</a> and <a href="https://unstats.un.org/unsd/demographic-social/products/dyb/dyb_2024/">UN Demographic Yearbook 2024, table 8</a> city proper figures. Years and municipal boundaries vary. Additional locality estimates come from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), matched using <a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a> identifiers, alternate names and coordinates. GeoNames describes populated localities, which may differ from municipal boundaries. Dates vary by place. Additional figures cover <a href="https://www.london.gov.uk/sites/default/files/2026-01/Housing%20in%20London%202025%20report%20%28002%29.pdf#page=9">Greater London</a> and <a href="https://nip.tuik.gov.tr/Export/ExportPdf?name=CinsiyeteGoreNufus&amp;value=%C4%B0STANBUL">Istanbul province</a>. These two figures cover the entire named region. The nearby cities list ranks all available population figures from largest to smallest, regardless of source, before applying the Top 5, 10 or 25 limit. Ties and places without figures are ordered by distance to the ring. Choose All to see every match within the current filters. Rendering by D3 and TopoJSON.</p><h3>Time zones</h3><p>Approximate zones from <a href="https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f">Timezone Boundary Builder 2026f</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <button id="zoneFile">Download simplified data</button> under <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>. Clock offsets use browser time rules.</p><details><summary>Software licenses and copyright notices</summary></details></div>';
+  const licenses = $('info').querySelector('details');
+  const split = credits.indexOf('MIT License for');
+  for (let [title, body] of [
+    ['ISC license', credits.slice(0, split).replace(/^ISC license\s*/, '')],
+    ['MIT license', credits.slice(split)],
+  ]) {
+    const section = document.createElement('section'),
+      heading = document.createElement('h3'),
+      notice = document.createElement('pre');
+    section.className = 'license';
+    heading.textContent = title;
+    notice.textContent = body
+      .trim()
+      .split(/\n{2,}/)
+      .map((p) => (p.includes(' — ') ? p : p.replace(/\n/g, ' ')))
+      .join('\n\n');
+    section.append(heading, notice);
+    licenses.append(section);
+  }
+  $('modal').showModal();
+};
+$('share').onclick = () => {
+  let hash = '#' + encodeURIComponent(JSON.stringify(s)),
+    local = location.protocol === 'file:';
+  $('info').innerHTML =
+    '<h2>' +
+    (local ? 'Save this view' : 'Share this view') +
+    '</h2><p>' +
+    (local
+      ? 'This copy is offline. Send the HTML file and this view code together. To load a code, paste it below and choose Open view. A hosted copy will generate a public link.'
+      : 'Anyone with this link can open the same view.') +
+    '</p><input id="link" aria-label="View link or code"><div class="row" style="margin-top:12px"><button id="copy">Copy</button><button id="open">Open view</button></div>';
+  $('link').value = local ? hash : location.href.split('#')[0] + hash;
+  $('modal').showModal();
+  $('link').select();
+  $('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($('link').value);
+      $('copy').textContent = 'Copied';
+    } catch {
+      $('link').select();
+      $('copy').textContent = 'Select and copy';
+    }
+  };
+  $('open').onclick = () => {
+    location.hash = $('link').value.split('#').pop();
+    load();
+    target = 'a';
+    ui();
+    $('modal').close();
+  };
+};
+window.onhashchange = () => {
+  load();
+  target = 'a';
+  ui();
+};
+new ResizeObserver(resize).observe(canvas);
+resize();
+ui();
