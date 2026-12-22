@@ -148,6 +148,55 @@ function leaveFull() {
   $('full').focus({ preventScroll: true });
 }
 document.addEventListener('fullscreenchange', () => cleanMode(!!document.fullscreenElement));
+$('leaveFull').onclick = leaveFull;
+
+const mobileLayout = matchMedia('(max-width: 800px)');
+const mobileButtons = [...$('mobilePanels').querySelectorAll('button')];
+function showMobilePanel(panel) {
+  if (!mobileLayout.matches) return;
+  if (panel === 'near' && !nearbyAvailable()) panel = 'measureTools';
+  dismiss();
+  document.body.dataset.mobilePanel = panel;
+  $('flight').open = panel === 'flight';
+  $('near').open = panel === 'near';
+  for (const button of mobileButtons)
+    button.setAttribute('aria-expanded', String(button.dataset.panel === panel));
+}
+for (const button of mobileButtons)
+  button.onclick = () => {
+    const panel = button.dataset.panel;
+    showMobilePanel(document.body.dataset.mobilePanel === panel ? '' : panel);
+  };
+mobileLayout.addEventListener('change', () => {
+  if (mobileLayout.matches) showMobilePanel('');
+  else delete document.body.dataset.mobilePanel;
+  setHeaderActions(false);
+});
+
+function setHeaderActions(open) {
+  $('moreActions').setAttribute('aria-expanded', String(open));
+  $('headerActions').classList.toggle('expanded', open);
+}
+$('moreActions').onclick = () =>
+  setHeaderActions($('moreActions').getAttribute('aria-expanded') !== 'true');
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('#moreActions')) setHeaderActions(false);
+});
+
+new ResizeObserver(resize).observe($('stage'));
+function fitMobileViewport() {
+  const viewport = window.visualViewport;
+  if (!viewport || !mobileLayout.matches || viewport.scale !== 1) {
+    document.body.style.removeProperty('--mobile-height');
+    return;
+  }
+  document.body.style.setProperty('--mobile-height', viewport.height + 'px');
+  const input = document.activeElement;
+  if (input?.matches('.location input')) input.scrollIntoView({ block: 'nearest' });
+}
+window.visualViewport?.addEventListener('resize', fitMobileViewport);
+mobileLayout.addEventListener('change', fitMobileViewport);
+fitMobileViewport();
 
 function flightIcon(id, landing, text) {
   let el = $(id);
@@ -216,6 +265,12 @@ function positionTour() {
 function lesson(i) {
   let [selector, title, copy, action] = lessons[i];
   stepIndex = i;
+  if (mobileLayout.matches) {
+    if (i < 2) showMobilePanel('measureTools');
+    else showMobilePanel('');
+    if (i >= 3) selector = '#mobilePanels [data-panel="' + (i === 3 ? 'flight' : 'near') + '"]';
+    if (i === 4 && !nearbyAvailable()) selector = '#mobilePanels [data-panel="measureTools"]';
+  }
   lessonButton = document.querySelector(selector);
   $('step').textContent = 'QUILL   ' + (i + 1) + ' / ' + lessons.length;
   $('tourTitle').textContent = title;

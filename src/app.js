@@ -95,10 +95,11 @@ function positionPopup(el, button, above) {
   let b = button.getBoundingClientRect(),
     W = el.offsetWidth,
     H = el.offsetHeight;
-  let up = above ? b.top > H + 10 : b.bottom + H + 10 > innerHeight && b.top > H + 10;
+  const bottom = Math.min(innerHeight, (window.visualViewport?.height ?? innerHeight) + (window.visualViewport?.offsetTop ?? 0));
+  let up = above ? b.top > H + 10 : b.bottom + H + 10 > bottom && b.top > H + 10;
   el.style.left = clamp(b.left, 7, Math.max(7, innerWidth - W - 7)) + 'px';
   el.style.top =
-    clamp(up ? b.top - H - 6 : b.bottom + 6, 6, Math.max(6, innerHeight - H - 6)) + 'px';
+    clamp(up ? b.top - H - 6 : b.bottom + 6, 6, Math.max(6, bottom - H - 6)) + 'px';
 }
 let anchor, delay;
 function hideTip() {
@@ -1253,6 +1254,8 @@ function search(k) {
         )
         .join('') || '<p>Try a city, airport code or latitude, longitude.</p>';
     [...list.children].forEach((b, i) => (b.onclick = () => pick(i)));
+    if (matchMedia('(max-width: 800px)').matches)
+      list.firstElementChild?.scrollIntoView({ block: 'nearest' });
   };
   list.onpointerdown = (e) => e.preventDefault();
   input.onkeydown = (e) => {
@@ -1298,9 +1301,11 @@ function ui() {
           esc(s.locked[1][2]) +
           ' · Distance locked. Choose a new center or drag the ring.'
         : 'Search cities or airports or click twice on the globe. Drag either point to adjust.') +
-      '</p><button id="swap" title="Swap endpoints">⇅ Swap</button>' +
+      '</p>' +
       field('a', s.locked ? 'New center' : 'A · From', s.a) +
-      (s.locked ? '' : field('b', 'B · To', s.b)) +
+      (s.locked ? '' :
+        '<div class="swapRow"><button id="swap" title="Swap endpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-4L3 9m0 0V4m0 5h5m-4 5a8 8 0 0 0 14 4l3-3m0 0v5m0-5h-5"/></svg>Swap</button></div>' +
+        field('b', 'B · To', s.b)) +
       '<div class="row readout"><div class="measureValue"><button id="measureInk" aria-label="Measurement color" class="chip" style="background:' +
       s.measureColor +
       '"></button><strong id="value">' +
@@ -1323,6 +1328,7 @@ function ui() {
     $('view').value = s.view;
     $('view').onchange = (e) => {
       s.view = e.target.value;
+      syncNearbyAvailability();
       queue();
     };
     wireMeasure();
@@ -1330,6 +1336,7 @@ function ui() {
     wireRings();
   }
   wireExtras();
+  syncNearbyAvailability();
   hint();
   queue();
 }

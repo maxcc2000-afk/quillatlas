@@ -468,8 +468,25 @@ function updateBandSlider(m) {
   $('bandMax').textContent = label(high);
   return meters;
 }
+function nearbyAvailable() {
+  return !(s.mode && s.view === 'Line');
+}
+function syncNearbyAvailability() {
+  const near = $('near'), summary = near.querySelector('summary');
+  const disabled = !nearbyAvailable();
+  summary.setAttribute('aria-disabled', String(disabled));
+  summary.setAttribute('aria-describedby', 'nearHelp');
+  $('nearHelp').hidden = !disabled;
+  $('mobileNearHelp').hidden = !disabled;
+  document.querySelector('#mobilePanels [data-panel="near"]').disabled = disabled;
+  if (disabled) near.open = false;
+  if (disabled && document.body.dataset.mobilePanel === 'near') showMobilePanel('');
+}
+$('near').querySelector('summary').addEventListener('click', (event) => {
+  if (!nearbyAvailable()) event.preventDefault();
+});
 function drawSearchBand() {
-  if (!$('near').open) return;
+  if (!$('near').open || !nearbyAvailable()) return;
   const { p, m, color } = syncOptions('sourceRing', ringChoices());
   const tol = updateBandSlider(m);
   if (!tol) return;
@@ -490,7 +507,7 @@ const candidatesInBand = createCityIndex(cities, R, dist);
 let lastNearKey = '',
   displayRows = new Map();
 function nearby() {
-  if (!$('near').open) {
+  if (!$('near').open || !nearbyAvailable()) {
     listPointer = null;
     scheduleCityPreview();
     return;

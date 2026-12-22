@@ -2,7 +2,7 @@
 <html lang="en">
   <meta charset="utf-8" /><meta
     name="viewport"
-    content="width=device-width,initial-scale=1"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
   /><title>Quill - Distance Atlas</title>
   <meta
     name="description"
@@ -33,7 +33,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg
       ><span class="caption">Full screen</span></button
-    ><button class="dark" id="reset">Reset</button
+    ><button class="dark mobileOnly" id="moreActions" aria-controls="headerActions" aria-expanded="false">More</button>
+    <div id="headerActions">
+    <button class="dark" id="reset">Reset</button
     ><button class="dark" id="export" aria-label="Download" title="Download map or data">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></svg
@@ -46,9 +48,10 @@
         <path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4" /></svg
       ><span class="caption">Share</span>
     </button>
+    </div>
   </header>
   <main>
-    <div class="stack">
+    <div class="stack" id="measureTools">
       <aside>
         <div class="menuScroll">
           <h2 class="panelTitle">Distance visualizer</h2>
@@ -167,6 +170,7 @@
           <ol id="places"></ol>
         </div>
       </details>
+      <p id="nearHelp" hidden>Choose Both or Ring in Measure to find nearby cities.</p>
     </div>
     <section id="stage">
       <canvas
@@ -174,6 +178,7 @@
         aria-label="Interactive globe. Drag to rotate, click to select. Use the location fields for keyboard entry."
       ></canvas>
       <div hidden id="coords"></div>
+      <button class="dark mobileOnly" id="leaveFull">Exit full screen</button>
       <div class="edgeDock" id="mapDock">
         <button
           class="edgeTab"
@@ -227,6 +232,12 @@
         </div>
       </div>
     </section>
+    <div class="mobileOnly" id="mobilePanels" role="group" aria-label="Map panels">
+      <button data-panel="measureTools" aria-controls="measureTools" aria-expanded="false">Rings / Measure</button>
+      <button data-panel="flight" aria-controls="flight" aria-expanded="false">Flight</button>
+      <button data-panel="near" aria-controls="near" aria-expanded="false" aria-describedby="mobileNearHelp">Nearby cities</button>
+      <p id="mobileNearHelp" hidden>Choose Both or Ring in Measure to find nearby cities.</p>
+    </div>
   </main>
   <footer>
     <span><button class="dark footerButton" id="tourStart">Quick tour</button></span>
