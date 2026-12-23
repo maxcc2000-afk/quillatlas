@@ -1096,7 +1096,10 @@ function draw(exporting = false) {
   const preview = exporting !== true && !!(zoomTimer || (drag?.moved && !drag.key));
   marks = [];
   paths = [];
-  updateObstacles();
+  // A changing city count resizes the inspector. Keep the label obstacles from
+  // pointer-down until release so that a ring edit can reuse the cached map.
+  const resizingRing = drag?.moved && drag.key?.startsWith('ring');
+  if (!resizingRing || exporting === true) updateObstacles();
   ctx.clearRect(0, 0, w, h);
   r = Math.min(w * 0.46, h * 0.438) * s.z;
   let x = w / 2,
@@ -1108,7 +1111,7 @@ function draw(exporting = false) {
   }
   zoomAnchor = null;
   basemap(x, y, preview);
-  drawSearchBand();
+  const band = drawSearchBand();
   function line(coords, c) {
     let obj = { type: 'LineString', coordinates: coords };
     paint(obj, null, c, 2.6);
@@ -1151,8 +1154,8 @@ function draw(exporting = false) {
   )
     .filter((p) => !globe || d3.geoDistance(p, s.center) < 1.57)
     .map(projection);
-  if (!preview && $('near').open && $('halos').checked) {
-    nearby();
+  if (!preview && band && $('halos').checked) {
+    nearby(band);
     for (let { city } of visibleHighlights()) anchors.push(projection(city));
   }
   function label(p, name, c, large) {

@@ -1,4 +1,5 @@
 dist/
+tests/ring-diagnostics.local.html
 node_modules/
 .env*
 *.zip

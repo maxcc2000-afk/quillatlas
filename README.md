@@ -36,6 +36,18 @@ node tests/ui.cjs
 
 These tests run the built scripts in a simulated DOM with native canvas rendering. Check mobile layout, the on-screen keyboard and full screen on a physical device before publishing.
 
+## Check ring dragging
+
+After building, run the replay with an installed Chrome or Chromium executable. For example, in PowerShell use
+
+```powershell
+node tests/ring-drag.cjs 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+```
+
+The test shrinks a 3,000 km ring through two other rings in Reykjavík and Paris. It compares the panel closed, Top 5, All and highlights off. It fails on unexpected map rebuilds, missed pointer updates, incorrect final radii or stale results. Timings cover synthetic pointer handling, drawing and layout. They vary by machine and exclude display latency.
+
+For a manual check, run `node tests/ring-drag.cjs --manual` and open `tests/ring-diagnostics.local.html`. Drag the same ring with Cities near the ring closed and open. The footer shows only the latest gesture’s move count, draw count, average and peak draw time, and basemap rebuild count. The diagnostic code records no coordinates or searches, saves no reports and sends nothing. The ordinary app’s tab restoration still applies. The diagnostic page stays outside `dist/`. Hosting logs only see network requests, so they cannot time the in-browser map redraws.
+
 ## Edit and publish
 
 | File | Purpose |

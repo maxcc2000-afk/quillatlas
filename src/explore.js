@@ -498,7 +498,8 @@ function drawSearchBand() {
   if (!$('near').open || !nearbyAvailable()) return;
   const { p, m, color } = syncOptions('sourceRing', ringChoices());
   const tol = updateBandSlider(m);
-  if (!tol) return;
+  const band = { p, m, color, tol };
+  if (!tol) return band;
   const circle = d3.geoCircle().center(p.slice(0, 2)).precision(0.5);
   // Clip both caps in the current projection, then subtract the smaller one.
   ctx.save();
@@ -510,24 +511,23 @@ function drawSearchBand() {
   ctx.fillStyle = d3.interpolateRgb(color, '#ffffff')(0.28);
   ctx.fill('evenodd');
   ctx.restore();
+  return band;
 }
 
 const candidatesInBand = createCityIndex(cities, R, dist);
 let lastNearKey = '',
   displayRows = new Map();
-function nearby() {
+function nearby(band) {
   if (!$('near').open || !nearbyAvailable()) {
     listPointer = null;
     scheduleCityPreview();
     return;
   }
-  let { p, m } = syncOptions('sourceRing', ringChoices()),
-    tol = updateBandSlider(m),
-    worldwide = $('global').checked;
-  $('places').style.setProperty(
-    '--ring-color',
-    ringChoices()[+$('sourceRing').value]?.color || s.inks[0],
-  );
+  // Reuse the band already computed for this frame, including the slider update.
+  const { p, m, color } = band || syncOptions('sourceRing', ringChoices());
+  const tol = band?.tol ?? updateBandSlider(m);
+  const worldwide = $('global').checked;
+  $('places').style.setProperty('--ring-color', color);
   const hits = candidatesInBand(p, m, tol);
   const key = [
     p[0],

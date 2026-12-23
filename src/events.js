@@ -95,6 +95,10 @@ canvas.onpointerdown = (e) => {
     key = 'move';
   drag = { x, y, p, key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
 };
+function resizeRingAt(key, p) {
+  const k = +key[4], i = +key[5];
+  $('slide' + k + '-' + i).moveRing(dist(k ? s.c : s.a, p));
+}
 canvas.onpointermove = (e) => {
   const [x, y, p] = pos(e);
   if (touches.has(e.pointerId)) {
@@ -122,8 +126,7 @@ canvas.onpointermove = (e) => {
     ];
   } else if (p) {
     if (drag.key.startsWith('ring')) {
-      const k = +drag.key[4], i = +drag.key[5];
-      $('slide' + k + '-' + i).moveRing(dist(k ? s.c : s.a, p));
+      resizeRingAt(drag.key, p);
     } else if (drag.key === 'move' || (s.mode && s.locked && drag.key === 'a')) {
       s.a = rotate(drag.a, drag.p, p);
       s.b = rotate(drag.b, drag.p, p);
@@ -146,6 +149,17 @@ function finishPointer(e, cancel) {
   if (drag?.id !== e.pointerId) return;
   const { key, moved } = drag;
   drag = null;
+  if (moved && key?.startsWith('ring')) {
+    // Pointerup can be newer than the last coalesced move. Lost capture and
+    // cancellation have no reliable position, so keep the last valid radius.
+    if (!cancel) {
+      const p = pos(e)[2];
+      if (p) resizeRingAt(key, p);
+    }
+    if ($('near').open && !$('halos').checked) nearby();
+    queue();
+    return;
+  }
   if (!cancel && !moved) {
     const [x, y, p] = pos(e);
     if (touch && hoverCross(x, y, 20)) return;

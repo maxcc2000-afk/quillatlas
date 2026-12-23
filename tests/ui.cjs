@@ -138,6 +138,22 @@ run(`
     const p = matches(q)[0];
     assert.equal(offsetAt(zoneAt(p), Date.UTC(2027, 0, 1)), expected, p[2]);
   }
+  // Crossing another ring must keep the originally captured handle. Cancellation
+  // has no valid final position, whereas a normal release can arrive after the last move.
+  const ringPointer = (m) => pointer(9, ...projection(dest(s.a, m, 1.15)), 'mouse');
+  const firstRadius = s.r[0];
+  canvas.onpointerdown(ringPointer(s.r[1]));
+  canvas.onpointermove(ringPointer(500000));
+  canvas.onpointercancel(pointer(9, 0, 0, 'mouse'));
+  assert.equal(drag, null);
+  assert(Math.abs(s.r[1] - 500000) < 0.01);
+  draw();
+  canvas.onpointerdown(ringPointer(s.r[1]));
+  canvas.onpointermove(ringPointer(300000));
+  canvas.onpointerup(ringPointer(250000));
+  assert(Math.abs(s.r[1] - 250000) < 0.01);
+  assert.equal(s.r[0], firstRadius);
+  console.log('passed ring capture, cancellation and release position');
   const before = s.r[0];
   currentView = snapshot();
   const slider = $('slide0-0');
