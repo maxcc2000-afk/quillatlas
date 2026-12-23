@@ -177,7 +177,11 @@
         id="map"
         aria-label="Interactive globe. Drag to rotate, click to select. Use the location fields for keyboard entry."
       ></canvas>
-      <div hidden id="coords"></div>
+      <div hidden id="coords" role="status"></div>
+      <div hidden id="placement">
+        <output id="position"></output>
+        <button id="placePoint" class="primary"></button><button id="cancelPoint">Cancel</button>
+      </div>
       <button class="dark mobileOnly" id="leaveFull">Exit full screen</button>
       <div class="edgeDock" id="mapDock">
         <button

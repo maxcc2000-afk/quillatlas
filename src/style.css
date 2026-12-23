@@ -446,7 +446,7 @@ body[data-theme='Blueprint'] nav .active {
   align-self: start;
   padding: 7px 0;
 }
-.link[aria-pressed='true'] {
+.link[data-locked='true'] {
   background: #154749;
   color: white;
 }
@@ -2169,8 +2169,40 @@ body.clean .edgeTab {
   padding: 0 12px;
   margin: 6px 0;
 }
-@media (max-width: 800px) {
+/* Reserve the toolbar strip outside the map, including in short windows. */
+body:not(.clean) #map { height: max(0px, calc(100% - 57px)); }
+body[data-theme='Light Gray'] #notice { color: #8c341f; }
+#placement:not([hidden]) {
+  position: absolute;
+  z-index: 3;
+  inset: auto 50% 63px auto;
+  transform: translateX(50%);
+  width: min(290px, 96%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  text-align: center;
+  padding: 9px;
+  background: #fbfcfc;
+  color: #133e40;
+  border-radius: 12px;
+  box-shadow: 0 3px 16px #001a2440;
+}
+#position { grid-column: 1 / -1; }
+#placement button { min-height: 44px; }
+@media (min-width: 1000px) {
+  body.flat:not(.clean) main #stage {
+    position: relative;
+    grid-area: 1 / 2;
+    inset: auto;
+    min-width: 0;
+  }
+}
+@media (max-width: 800px), (max-width: 999px) and (max-height: 540px) {
   body:not(.clean) {
+    position: fixed;
+    top: var(--mobile-top, 0px);
+    width: 100%;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
     height: var(--mobile-height, 100dvh);
@@ -2254,7 +2286,7 @@ body.clean .edgeTab {
   .stack .menuScroll {
     overflow: auto;
     overscroll-behavior: contain;
-    max-height: min(48dvh, calc(var(--mobile-height, 100dvh) - 145px));
+    max-height: min(48dvh, max(145px, calc(var(--mobile-height, 100dvh) - 370px)));
     padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left));
   }
   .stack :is(select, input:not([type='checkbox']):not([type='range'])) {
@@ -2262,7 +2294,7 @@ body.clean .edgeTab {
     min-height: 44px;
   }
   .stack button:not(.chip):not(#projectionInfo) { min-height: 44px; font-size: 14px; }
-  .stack .chip { height: 32px; flex-basis: 32px; }
+  .stack .chip { min-width: 36px; height: 36px; flex-basis: 36px; }
   .stack label:not(.check) { font-size: 13px; text-transform: none; letter-spacing: 0; }
   .stack p { font-size: 14px; }
   .stack .field .results {
@@ -2285,9 +2317,67 @@ body.clean .edgeTab {
   #mobilePanels button[aria-expanded='true'] { background: #133e40; color: white; }
   #mobilePanels button:disabled { opacity: .55; cursor: default; }
   #mobileNearHelp { grid-column: 1 / -1; margin: 0; font-size: 12px; text-align: center; }
-  #stage .zoom { bottom: 4px; }
-  #stage .zoom button { width: clamp(35px, 10vw, 44px); height: 44px; }
+  body:not(.clean) #map { height: max(0px, calc(100% - 62px)); }
+  #stage { container-type: inline-size; }
+  #stage .zoom { bottom: 4px; gap: 1px; }
+  #stage .zoom :is(#plus, #labels) { margin-left: 3px; }
+  #stage .zoom button { width: min(44px, calc((100cqw - 34px) / 8)); height: 44px; }
+  body.clean #stage .zoom button { width: min(44px, calc((100vw - 34px) / 8)); }
+  body.clean .edgeTab { height: 38px; }
+  body.clean #stage #mapTools { bottom: 40px; }
+  body.clean #mapDock.expanded { height: 98px; }
+  /* Override the compact desktop selectors, including the projection and paired radii. */
+  body .stack :is(input, select), .stack .choices :is(select, #proj),
+  .stack .row select, .stack #speedUnit, #when input, #modal input { font-size: 16px; }
+  .stack .field .location .anti { width: 42px; height: 44px; right: 0; }
+  .stack .field .location input { padding-right: 45px; }
+  .stack .pair .remove { min-width: 44px; }
+  .stack input[type='range'] { min-height: 36px; }
+  .stack .check, .stack .schedule { min-height: 42px; }
+  .stack .link { font-size: 12px; }
+  .single .radius { grid-template-columns: minmax(145px, 1fr) 1fr; }
+  .stack .radius .row input[type='text'] { padding-inline: 3px; }
+  .stack .projectionField #projectionInfo { top: -6px; left: auto; right: 0; width: 30px; height: 30px; font-size: 15px; }
+  .stack .choices select { margin-top: 8px; }
+  .stack .choices #proj { margin-top: 8px; }
+  body.keyboard:not(.clean) :is(header, footer, #mobilePanels) { display: none; }
+  body.keyboard:not(.clean) .stack .menuScroll { max-height: calc(var(--mobile-height) - 58px); }
+  body.keyboard:not(.clean) #stage .zoom { display: none; }
+  .stack .field .results { overscroll-behavior: contain; }
   body.clean #mobilePanels { display: none; }
+  body.clean #mapDock { bottom: env(safe-area-inset-bottom); }
+  footer {
+    grid-template-columns: 1fr auto;
+    min-height: 42px;
+    padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
+  }
+  footer .hint { display: none; }
+  footer .footerActions { grid-area: 1 / 2; }
+  footer .footerButton { min-height: 36px; font-size: 12px; }
+  #popup { max-width: calc(100vw - 14px); max-height: calc(var(--mobile-height, 100dvh) - 14px); }
+}
+
+@media (orientation: landscape) and (max-width: 800px),
+       (orientation: landscape) and (max-width: 999px) and (max-height: 540px) {
+  body:not(.clean) main {
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  body:not(.clean)[data-mobile-panel]:not([data-mobile-panel='']) main {
+    grid-template-columns: min(46vw, 354px) minmax(0, 1fr);
+  }
+  body:not(.clean)[data-mobile-panel]:not([data-mobile-panel='']) main #stage { grid-area: 1 / 2; }
+  main > .stack, main > #inspectors { grid-area: 1 / 1; min-height: 0; }
+  #mobilePanels.mobileOnly { grid-area: 2 / 1 / 3 / -1; }
+  .stack aside, #inspectors .tool[open] { border-radius: 10px; height: 100%; }
+  .stack .menuScroll, body.keyboard:not(.clean) .stack .menuScroll {
+    max-height: 100%;
+    padding: 10px;
+  }
+  footer { min-height: 36px; }
+}
+@media (pointer: coarse), (max-width: 800px), (max-width: 999px) and (max-height: 540px) {
   body.clean #leaveFull.mobileOnly {
     display: block;
     position: fixed;
@@ -2299,14 +2389,4 @@ body.clean .edgeTab {
     color: #213e46;
     border-color: #cbd3cd;
   }
-  body.clean #mapDock { bottom: env(safe-area-inset-bottom); }
-  footer {
-    grid-template-columns: 1fr auto;
-    min-height: 42px;
-    padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
-  }
-  footer .hint { display: none; }
-  footer .footerActions { grid-area: 1 / 2; }
-  footer .footerButton { min-height: 36px; font-size: 12px; }
-  #popup { max-width: calc(100vw - 14px); max-height: calc(var(--mobile-height, 100dvh) - 14px); }
 }

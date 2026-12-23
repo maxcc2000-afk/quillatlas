@@ -207,7 +207,9 @@ infoButton.onmouseenter = () => {
 infoButton.onfocus = infoButton.onclick = explainProjection;
 infoButton.onmouseleave = infoButton.onblur = hideTip;
 function seedMeasure() {
-  if (!s.locked && (s.seed !== s.r[0] || (s.seeded && Math.abs(dist(s.a, s.b) - s.r[0]) > 0.001))) {
+  // An explicit endpoint belongs to the user, even when ring 1 changes.
+  if (s.locked || s.seeded === false) return;
+  if (s.seed !== s.r[0] || Math.abs(dist(s.a, s.b) - s.r[0]) > 0.001) {
     let direction = bearing(s.a, s.b);
     s.b = point(dest(s.a, s.r[0], direction));
     s.seed = s.r[0];
@@ -255,8 +257,10 @@ function wireMeasure() {
   };
   $('lock').onclick = () => {
     s.locked = s.locked ? null : [s.a, s.b];
+    s.seeded = false;
     target = 'a';
     ui();
+    $('use').focus();
   };
   if (s.locked)
     $('restore').onclick = () => {
@@ -298,25 +302,7 @@ function setupPairs(o, pt) {
   );
   o.ratios = o.r.map((m, i) => (o.c && o.ratios?.[i] ? o.r2[i] / m : null));
 }
-const airportIndex = airports.map(([x, y, iata, icao, local, name, town, country, id]) => {
-  let codes = [...new Set([iata, icao, local, id].filter(Boolean))],
-    short = codes[0],
-    desc = [name, town, country].filter(Boolean).join(' · ');
-  return [x, y, short + ' · ' + name, ' ', norm(desc), codes.map(norm)];
-});
-function matches(q) {
-  let towns = cities
-    .filter((p) => p[4].startsWith(q))
-    .sort((a, b) => Number(b[4] === q) - Number(a[4] === q));
-  let ports = airportIndex.filter(
-    (p) => p[5].some((c) => c.startsWith(q)) || (q.length > 1 && p[4].includes(q)),
-  );
-  let exact = ports
-    .filter((p) => p[5].includes(q))
-    .sort((a, b) => a[5].indexOf(q) - b[5].indexOf(q));
-  let more = ports.filter((p) => !exact.includes(p));
-  return [...exact, ...towns.slice(0, 3), ...more, ...towns.slice(3)].slice(0, 16);
-}
+const matches = createPlaceSearch(cities, airports);
 // Allocate only new slots. Deliberate color choices on existing rings stay intact.
 function assignRingColors(indices, preferred) {
   const used = new Set(
@@ -425,10 +411,10 @@ function ringPanel() {
           (s.c
             ? '<button class="link" id="link' +
               i +
-              '" aria-label="Lock ratio for ring ' +
+              '" data-locked="' + !!s.ratios[i] + '" aria-label="' +
+              (s.ratios[i] ? 'Unlock' : 'Lock') +
+              ' ratio for ring ' +
               (i + 1) +
-              '" aria-pressed="' +
-              !!s.ratios[i] +
               '" title="Link or unlock this pair at its current ratio">' +
               (s.ratios[i] ? 'Unlock' : 'Lock') +
               '</button>' +
@@ -459,7 +445,12 @@ function wireRings() {
   };
   if ($('add'))
     $('add').onclick = () => {
-      addRadius(Math.min(max, Math.max(...s.r) + 500 * factor()));
+      const step = 500 * factor();
+      let m = Math.min(max, Math.max(...s.r) + step);
+      // At the antipode, step inward until the new handle is distinct.
+      while ([...s.r, ...(s.c ? s.r2 : [])].some((n) => Math.abs(n - m) < factor()))
+        m -= step;
+      addRadius(m);
       ui();
     };
   document.querySelectorAll('.pair').forEach((el, i) => {
@@ -475,6 +466,7 @@ function wireRings() {
       $('link' + i).onclick = () => {
         s.ratios[i] = s.ratios[i] ? null : s.r2[i] / s.r[i];
         ui();
+        $('link' + i).focus();
       };
     for (let k of s.c ? [0, 1] : [0]) {
       let id = k + '-' + i,
@@ -539,40 +531,74 @@ let s = start(),
   drag,
   marks = [],
   paths = [];
-function load() {
+function flightSettings() {
+  return {
+    scheduled: $('scheduled').checked,
+    date: $('leaveDate').value,
+    time: $('leaveTime').value,
+    speed: +$('speed').value,
+    speedUnit: $('speedUnit').value,
+    route: Math.max(0, $('route').selectedIndex),
+  };
+}
+const defaultFlight = flightSettings();
+function setFlight(f = defaultFlight) {
+  $('scheduled').checked = f.scheduled;
+  $('leaveDate').value = f.date;
+  $('leaveTime').value = f.time;
+  $('speed').value = f.speed;
+  $('speedUnit').value = f.speedUnit;
+  syncOptions('route', ringChoices());
+  $('route').selectedIndex = clamp(f.route, 0, $('route').options.length - 1);
+}
+function viewCode() {
+  return '#' + encodeURIComponent(JSON.stringify({ ...s, flight: flightSettings() }));
+}
+function validFlight(f) {
+  if (!f || typeof f.scheduled !== 'boolean' ||
+      !Number.isInteger(f.speed) || f.speed < 400 || f.speed > 500 ||
+      !['kt', 'mph'].includes(f.speedUnit) || !Number.isInteger(f.route) ||
+      f.route < 0 || f.route > 5 || typeof f.date !== 'string' || typeof f.time !== 'string')
+    return false;
+  return (!f.date || (/^\d{4}-\d\d-\d\d$/.test(f.date) &&
+    new Date(f.date).toISOString().slice(0, 10) === f.date)) &&
+    (!f.time || /^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(f.time));
+}
+function load(code) {
   try {
-    let o = JSON.parse(decodeURIComponent(location.hash.slice(1))),
-      pt = (p) =>
-        Array.isArray(p) &&
-        p.length === 3 &&
-        Number.isFinite(p[0]) &&
-        Math.abs(p[0]) <= 180 &&
-        Number.isFinite(p[1]) &&
-        Math.abs(p[1]) <= 90 &&
-        typeof p[2] === 'string' &&
-        p[2].length < 240;
+    const { flight, ...o } = JSON.parse(decodeURIComponent(code.replace(/^#/, '')));
+    const pt = (p) =>
+      Array.isArray(p) && p.length === 3 &&
+      Number.isFinite(p[0]) && Math.abs(p[0]) <= 180 &&
+      Number.isFinite(p[1]) && Math.abs(p[1]) <= 90 &&
+      typeof p[2] === 'string' && p[2].length < 240;
+    const radius = (n) => Number.isFinite(n) && n > 0 && n <= max;
     if (
-      !pt(o.a) ||
-      !pt(o.b) ||
+      !pt(o.a) || !pt(o.b) || (o.c != null && !pt(o.c)) ||
       ![0, 1].includes(o.mode) ||
       !['mi', 'km', 'nmi'].includes(o.unit) ||
       !['Both', 'Line', 'Ring'].includes(o.view) ||
-      !Array.isArray(o.r) ||
-      !o.r.length ||
-      o.r.length > 5 ||
-      !o.r.every((n) => Number.isFinite(n) && n > 0 && n <= max) ||
-      !Array.isArray(o.center) ||
-      !pt([...o.center, '']) ||
+      !Array.isArray(o.r) || !o.r.length || o.r.length > 5 || !o.r.every(radius) ||
+      (o.r2 != null && (!Array.isArray(o.r2) || !o.r2.every(radius))) ||
+      !Array.isArray(o.center) || !pt([...o.center, '']) ||
+      (o.pan != null && (!Array.isArray(o.pan) || o.pan.length !== 2 ||
+        !o.pan.every((n) => Number.isFinite(n) && Math.abs(n) <= 20))) ||
       !(Number.isFinite(o.z) && o.z >= 0.6 && o.z <= 16) ||
-      (o.locked !== null &&
-        (!Array.isArray(o.locked) || o.locked.length !== 2 || !o.locked.every(pt)))
-    )
-      return;
+      (o.proj != null && (typeof o.proj !== 'string' || !Object.hasOwn(views, o.proj))) ||
+      (o.theme != null && (typeof o.theme !== 'string' || !Object.hasOwn(styles, o.theme))) ||
+      (o.locked !== null && (!Array.isArray(o.locked) || o.locked.length !== 2 || !o.locked.every(pt))) ||
+      (flight !== undefined && !validFlight(flight))
+    ) return false;
     setupPairs(o, pt);
     s = o;
-  } catch {}
+    target = 'a';
+    setFlight(flight);
+    $('notice').textContent = '';
+    return true;
+  } catch {
+    return false;
+  }
 }
-load();
 const distanceFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const factor = () => (s.unit === 'mi' ? 1609.344 : s.unit === 'nmi' ? 1852 : 1000),
   fmt = (n) => distanceFormat.format(n / factor()) + ' ' + s.unit,
@@ -634,7 +660,7 @@ const styles = {
     '#f4f5f4',
     '#637378',
     '#323b40',
-    '12px Segoe UI',
+    '12px "Segoe UI", system-ui, sans-serif',
   ],
   Midnight: [
     '#205674',
@@ -650,7 +676,7 @@ const styles = {
     '#0d3045',
     '#c4e1e8',
     '#edf7ef',
-    '12px Segoe UI',
+    '12px "Segoe UI", system-ui, sans-serif',
   ],
   'Vintage Atlas': [
     '#f4e6c9',
@@ -666,7 +692,7 @@ const styles = {
     '#f1e4ca',
     '#69492d',
     '#322c21',
-    'bold 13px Georgia',
+    'bold 13px Georgia, serif',
   ],
   Blueprint: [
     '#174f9b',
@@ -682,7 +708,7 @@ const styles = {
     '#0a3276',
     '#bceaff',
     '#f2fbff',
-    '12px Consolas',
+    '12px Consolas, monospace',
   ],
 };
 // Project to a finite world square directly. Avoid rectangular polygon
@@ -735,12 +761,37 @@ function setView(x, y) {
       dy = y - projection([s.center[0], lat])[1];
     let base = y - (bounds[0][1] + bounds[1][1]) / 2,
       limit = Math.max(0, (bounds[1][1] - bounds[0][1]) / 2 - y + 14);
-    projection.translate([x, y + base + clamp(dy - base, -limit, limit)]);
+    const [panX, panY] = s.pan || [0, 0];
+    // Keep part of the map visible after a large resize or repeated button zooms.
+    projection.translate([
+      x + clamp(panX * r, 12 - bounds[1][0], w - 12 - bounds[0][0]),
+      y + clamp(base + clamp(dy - base, -limit, limit) + panY * r,
+        12 - bounds[1][1], h - 12 - bounds[0][1]),
+    ]);
   }
   path.projection(projection);
   extent = d3.geoPath(projection).bounds(sphere);
 }
+// Keep the point under the cursor (or pinch midpoint) fixed as scale changes.
+function anchorZoom({ x, y, p }, cx, cy) {
+  const wrap = (lon) => ((lon % 360 + 540) % 360) - 180;
+  if (globe) {
+    const east = (x - cx) / r, north = (cy - y) / r;
+    const front = Math.sqrt(Math.max(0, 1 - east ** 2 - north ** 2));
+    const latitude = Math.asin(clamp(Math.sin(p[1] * D) / Math.hypot(front, north), -1, 1))
+      - Math.atan2(north, front);
+    const longitude = Math.atan2(east, front * Math.cos(latitude) - north * Math.sin(latitude));
+    if (Number.isFinite(latitude + longitude))
+      s.center = [wrap(p[0] - longitude / D), clamp(latitude / D, -90, 90)];
+    return;
+  }
+  // A translation also works for oblique and polar projections, where rotating
+  // longitude alone cannot hold a projected point fixed.
+  const [u, v] = projection(p), [a, b] = s.pan || [0, 0];
+  s.pan = [a + (x - u) / r, b + (y - v) / r];
+}
 function inverse(x, y) {
+  if (!r || !extent || w < 24 || h < 60) return null;
   if (globe && Math.hypot(x - w / 2, y - h * 0.476) > r) return null;
   if (!globe && (x < extent[0][0] || x > extent[1][0] || y < extent[0][1] || y > extent[1][1]))
     return null;
@@ -818,17 +869,20 @@ function syncViews() {
   $('proj').value = s.proj;
   hideTip();
   document.body.dataset.theme = s.theme;
+  document.body.classList.toggle('flat', s.proj !== '3D Globe');
 }
 for (let id of ['proj', 'theme'])
   $(id).onchange = (e) => {
     s[id] = e.target.value;
+    if (id === 'proj') delete s.pan;
     syncViews();
     hint();
     queue();
   };
 
-function basemap(x, y) {
+function basemap(x, y, preview) {
   let key = [
+    preview,
     ...obstacles.flat(),
     s.labels,
     s.degrees,
@@ -839,6 +893,7 @@ function basemap(x, y) {
     h,
     r,
     ...s.center,
+    ...(s.pan || []),
     canvas.width,
   ].join('/');
 
@@ -855,12 +910,22 @@ function basemap(x, y) {
     ocean.addColorStop(0, palette[0]);
     ocean.addColorStop(0.86, palette[1]);
     ocean.addColorStop(1, palette[2]);
-    if (globe && s.z < 1.4) {
+    if (!preview && globe && s.z < 1.4) {
       bg.shadowColor = s.theme === 'Light Gray' ? '#21373c28' : '#55c7dd55';
       bg.shadowBlur = 26;
     }
     paint(sphere, globe ? ocean : palette[1]);
     bg.shadowBlur = 0;
+    if (preview) {
+      paint(roughLand, palette[3], palette[4], 0.65);
+      if (s.labels !== 2) paint(roughBorders, null, palette[8], 1);
+      path.context(ctx);
+      cityLabels = [];
+      edgeBoxes = [];
+      zoneBadges = [];
+      ctx.drawImage(cache, 0, 0, w, h);
+      return;
+    }
     paint(land, palette[3], palette[4], 0.65);
     let angle = !globe ? Math.PI : Math.asin(Math.min(1, Math.hypot(x, h - y) / r)) + 0.02;
     function layer(data, rank, c, weight) {
@@ -929,7 +994,7 @@ function basemap(x, y) {
           continue;
         cityLabels.push([left, top, width, p, u, v]);
       }
-    bg.font = '11px Segoe UI';
+    bg.font = '11px "Segoe UI", system-ui, sans-serif';
     bg.textAlign = 'center';
     bg.lineWidth = 3;
     bg.strokeStyle = palette[10];
@@ -950,7 +1015,7 @@ function regionNames() {
   bg.textBaseline = 'middle';
   for (let level = 0; level < 2; level++) {
     if (level && (r < 780 || s.z < 1.65)) continue;
-    bg.font = level ? '500 10px Segoe UI' : '600 11px Segoe UI';
+    bg.font = level ? '500 10px "Segoe UI", system-ui, sans-serif' : '600 11px "Segoe UI", system-ui, sans-serif';
     bg.letterSpacing = level ? '1px' : '2px';
     bg.fillStyle = gray
       ? level
@@ -1025,8 +1090,10 @@ function citiesOnTop() {
   ctx.restore();
 }
 
-function draw() {
+function draw(exporting = false) {
   frame = 0;
+  if (w < 24 || h < 60 || !canvas.width || !canvas.height) return;
+  const preview = exporting !== true && !!(zoomTimer || (drag?.moved && !drag.key));
   marks = [];
   paths = [];
   updateObstacles();
@@ -1035,7 +1102,12 @@ function draw() {
   let x = w / 2,
     y = h * 0.476;
   setView(x, y);
-  basemap(x, y);
+  if (zoomAnchor?.p) {
+    anchorZoom(zoomAnchor, x, y);
+    setView(x, y);
+  }
+  zoomAnchor = null;
+  basemap(x, y, preview);
   drawSearchBand();
   function line(coords, c) {
     let obj = { type: 'LineString', coordinates: coords };
@@ -1079,7 +1151,7 @@ function draw() {
   )
     .filter((p) => !globe || d3.geoDistance(p, s.center) < 1.57)
     .map(projection);
-  if ($('near').open && $('halos').checked) {
+  if (!preview && $('near').open && $('halos').checked) {
     nearby();
     for (let { city } of visibleHighlights()) anchors.push(projection(city));
   }
@@ -1087,7 +1159,7 @@ function draw() {
     if (globe && d3.geoDistance(p, s.center) > 1.57) return;
     let [xx, yy] = projection(p);
     if (yy < extent[0][1] || yy > extent[1][1]) return;
-    ctx.font = large ? '600 14px Segoe UI' : palette[13];
+    ctx.font = large ? '600 14px "Segoe UI", system-ui, sans-serif' : palette[13];
     let width = ctx.measureText(name).width + 16,
       left = clamp(xx - width / 2, 0, w - width),
       top = yy - 37;
@@ -1144,7 +1216,7 @@ function draw() {
       ctx.roundRect(left, top, width, 24, 6);
       ctx.fill();
       ctx.fillStyle = c;
-      ctx.font = '600 14px Segoe UI';
+      ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(name, left + width / 2, top + 16);
     });
@@ -1168,20 +1240,24 @@ function draw() {
   if (!s.mode) s.r.forEach((m, i) => label(dest(s.a, m, 1.15), fmt(m), s.inks[i], true));
   if (!s.mode && s.c)
     s.r2.forEach((m, i) => label(dest(s.c, m, -1.15), fmt(m), s.inks[3 + i], true));
-  drawHalos(used, anchors);
+  if (!preview) drawHalos(used, anchors);
   citiesOnTop();
   labels.forEach((render) => render());
   showCrossings();
-  drawCityPreview(used);
-  refreshTools();
+  if (!preview) {
+    drawCityPreview(used);
+    refreshTools();
+  }
 }
 function focusMap() {
+  delete s.pan;
   let mid = s.mode ? (s.locked ? s.a : d3.geoInterpolate(s.a, s.b)(0.5)) : s.a;
   s.center = mid.slice(0, 2);
   s.z = s.mode ? clamp(0.44 / Math.max(0.001, lengthM() / R), 1, 12) : 1;
   queue();
 }
 function place(key, p, focus = true) {
+  if (focus) delete s.pan;
   if (s.mode) s.seeded = false;
   else if (key === 'a' && s.seeded) s.seed = null;
   if (s.mode && s.locked) {
@@ -1217,66 +1293,83 @@ const field = (k, title, p) =>
   '"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3"/><path d="M6 18 18 6" stroke-dasharray="2 2"/><circle cx="6" cy="18" r="2.2" fill="currentColor"/><circle cx="18" cy="6" r="2.2" fill="currentColor"/></svg></button></div><div class="results" id="' +
   k +
   'list"></div></div>';
+let activeSearch;
+document.addEventListener('pointerdown', (event) => {
+  if (activeSearch && !activeSearch.field.contains(event.target)) activeSearch.close();
+});
 function search(k) {
-  let input = $(k),
-    list = $(k + 'list'),
+  const input = $(k), list = $(k + 'list'), field = input.closest('.field');
+  let items = [];
+  function close() {
+    list.replaceChildren();
     items = [];
-  function pick(i) {
+    input.value = s[k][2];
+    if (activeSearch?.field === field) activeSearch = null;
+  }
+  function pick(i, keyboard) {
     if (!items[i]) return;
     place(k, items[i].slice(0, 3));
     target = s.mode ? (k === 'a' && !s.locked ? 'b' : 'a') : k;
+    close();
     ui();
+    if (keyboard) $(target).focus();
   }
-  input.onfocus = () => {
-    items = [];
+  input.onfocus = (e) => {
     target = k;
-    input.select();
+    if (!list.contains(e.relatedTarget)) input.select();
     hint();
   };
   input.oninput = () => {
-    let q = norm(input.value.trim());
+    activeSearch = { field, close };
+    const q = norm(input.value);
     if (!q) {
-      list.innerHTML = '';
+      list.replaceChildren();
       items = [];
       return;
     }
-    let pair = coordinates(input.value);
+    const pair = coordinates(input.value);
     items = pair ? [pair] : matches(q);
-    list.innerHTML =
-      items
-        .map(
-          (p) =>
-            '<button>' +
-            (p[5] ? '✈ ' : '') +
-            esc(p[2]) +
-            (p[3] && !p[5] ? ', ' + esc(p[3]) : '') +
-            '</button>',
-        )
-        .join('') || '<p>Try a city, airport code or latitude, longitude.</p>';
-    [...list.children].forEach((b, i) => (b.onclick = () => pick(i)));
-    if (matchMedia('(max-width: 800px)').matches)
-      list.firstElementChild?.scrollIntoView({ block: 'nearest' });
+    list.innerHTML = items.map((p) =>
+      '<button>' + (p[5] ? '✈ ' : '') + esc(p[2]) +
+      (p[3] && !p[5] ? ', ' + esc(p[3]) : '') + '</button>',
+    ).join('') || '<p>Try a city, airport code or latitude, longitude.</p>';
+    [...list.children].forEach((b, i) => (b.onclick = (e) => pick(i, !e.detail)));
+    list.scrollTop = 0;
+    revealSearch(input);
   };
-  list.onpointerdown = (e) => e.preventDefault();
-  input.onkeydown = (e) => {
-    if (e.key === 'Enter') pick(0);
-    if (e.key === 'Escape') input.blur();
-    if (e.key === 'ArrowDown') list.querySelector('button')?.focus();
+  list.onpointerdown = (e) => {
+    if (e.target.closest('button')) e.preventDefault();
   };
-  input.parentElement.onfocusout = (e) => {
-    if (!input.parentElement.contains(e.relatedTarget)) {
-      list.innerHTML = '';
-      input.value = s[k][2];
+  field.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      input.focus({ preventScroll: true });
+    } else if (e.target === input && e.key === 'Enter') {
+      e.preventDefault();
+      pick(0, true);
+    } else if (items.length && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const i = [...list.children].indexOf(e.target);
+      const next = i + (e.key === 'ArrowDown' ? 1 : -1);
+      (next < 0 ? input : list.children[Math.min(next, items.length - 1)]).focus();
     }
   };
+  field.addEventListener('focusout', (e) => {
+    if (!field.contains(e.relatedTarget)) close();
+  });
 }
-function norm(t) {
-  return t
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+function revealSearch(input) {
+  const scroll = input.closest('.menuScroll');
+  if (!scroll) return;
+  const result = $(input.id + 'list').firstElementChild;
+  const box = scroll.getBoundingClientRect(), top = input.getBoundingClientRect().top;
+  const bottom = (result || input).getBoundingClientRect().bottom;
+  if (top < box.top || bottom > box.bottom)
+    scroll.scrollTop += Math.min(top - box.top - 3, bottom - box.bottom + 3);
 }
-cities.forEach((p) => (p[4] = norm(p[2])));
 function hint() {
   $('hint').textContent =
     !s.mode && s.c
@@ -1288,6 +1381,8 @@ function hint() {
           (s.mode ? target.toUpperCase() : target === 'c' ? 'center 2' : 'center 1');
 }
 function ui() {
+  activeSearch?.close();
+  hidePlacement();
   dismiss();
   syncViews();
   if (!swatches.includes(s.measureColor)) s.measureColor = s.inks[0];

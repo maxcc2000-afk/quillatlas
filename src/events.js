@@ -21,43 +21,99 @@ function pos(e) {
     y = e.clientY - box.top;
   return [x, y, inverse(x, y)];
 }
-canvas.onpointerdown = (e) => {
-  if (drag) return;
-  let [x, y, p] = pos(e);
-  if (!p) return;
-  if (hoverCross(x, y)) return;
-  canvas.setPointerCapture(e.pointerId);
-  let key = marks.find((m) => Math.hypot(x - m[1], y - m[2]) < 17)?.[0];
-  if (!key && !s.mode) {
-    for (let k of s.c ? [0, 1] : [0])
-      for (let [i, m] of (k ? s.r2 : s.r).entries()) {
-        let q = dest(k ? s.c : s.a, m, k ? -1.15 : 1.15);
-        if (onMap(q)) {
-          let [u, v] = projection(q);
-          if (Math.hypot(x - u, y - v) < 13) key = 'ring' + k + i;
-        }
+const touches = new Map();
+let pinch, zoomTimer, zoomAnchor;
+function touchPair() {
+  const [[x, y], [u, v]] = touches.values();
+  return { x: (x + u) / 2, y: (y + v) / 2, span: Math.max(1, Math.hypot(x - u, y - v)) };
+}
+function nearestHandle(x, y, touch) {
+  let key, best = touch ? 26 : 17;
+  function consider(id, u, v) {
+    const gap = Math.hypot(x - u, y - v);
+    if (gap < best) {
+      key = id;
+      best = gap;
+    }
+  }
+  for (const mark of marks) consider(...mark);
+  if (!touch) best = Math.min(best, 13);
+  if (!s.mode) {
+    for (const k of s.c ? [0, 1] : [0])
+      for (const [i, m] of (k ? s.r2 : s.r).entries()) {
+        const q = dest(k ? s.c : s.a, m, k ? -1.15 : 1.15);
+        if (onMap(q)) consider('ring' + k + i, ...projection(q));
       }
   }
-  if (
-    !key &&
-    s.mode &&
-    s.locked &&
-    paths.some((line) => line.some((q) => d3.geoDistance(p, q) * r < 15))
-  )
+  return key;
+}
+function hidePlacement() {
+  $('placement').hidden = true;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!$('placement').contains(e.target)) hidePlacement();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hidePlacement();
+});
+function setMapPoint(p) {
+  place(target, point(p), false);
+  if (s.mode && !s.locked) target = target === 'a' ? 'b' : 'a';
+  ui();
+}
+function confirmPlacement(p) {
+  $('position').textContent = cardinal(p);
+  $('placePoint').textContent = 'Set ' +
+    (s.mode ? target.toUpperCase() : target === 'c' ? 'center 2' : 'center 1');
+  $('placement').hidden = false;
+  $('placePoint').onclick = () => setMapPoint(p);
+  $('cancelPoint').onclick = hidePlacement;
+}
+canvas.onpointerdown = (e) => {
+  const touch = e.pointerType === 'touch';
+  if (e.button !== 0 || (!touch && e.ctrlKey) || !r || w < 24 || h < 60 || (drag && !touch)) return;
+  const [x, y, p] = pos(e);
+  if (touch) {
+    $('coords').hidden = true;
+    if (touches.size >= 2 || (drag && !touches.size)) return;
+    canvas.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, [x, y]);
+    if (touches.size === 2) {
+      const pair = touchPair();
+      pinch = { ...pair, z: s.z, p: inverse(pair.x, pair.y) };
+      drag = { moved: true };
+      $('coords').hidden = true;
+      return;
+    }
+  }
+  if (!p) return;
+  if (!touch && hoverCross(x, y)) return;
+  if (!touch) canvas.setPointerCapture(e.pointerId);
+  let key = nearestHandle(x, y, touch);
+  if (!key && s.mode && s.locked &&
+      paths.some((line) => line.some((q) => d3.geoDistance(p, q) * r < 15)))
     key = 'move';
   drag = { x, y, p, key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
 };
 canvas.onpointermove = (e) => {
+  const [x, y, p] = pos(e);
+  if (touches.has(e.pointerId)) {
+    touches.set(e.pointerId, [x, y]);
+    if (pinch) {
+      const pair = touchPair();
+      s.z = clamp(pinch.z * pair.span / pinch.span, 0.6, 16);
+      zoomAnchor = { ...pair, p: pinch.p };
+      queue();
+      return;
+    }
+  }
   if (!drag) {
-    let [x, y] = pos(e);
-    hoverCross(x, y);
+    if (e.pointerType !== 'touch') hoverCross(x, y);
     return;
   }
   if (drag.id !== e.pointerId) return;
-  let [x, y, p] = pos(e),
-    dx = x - drag.x,
-    dy = y - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  const dx = x - drag.x, dy = y - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 8 : 4)) return;
   drag.moved = true;
   if (!drag.key) {
     s.center = [
@@ -66,37 +122,55 @@ canvas.onpointermove = (e) => {
     ];
   } else if (p) {
     if (drag.key.startsWith('ring')) {
-      let k = +drag.key[4],
-        i = +drag.key[5];
+      const k = +drag.key[4], i = +drag.key[5];
       $('slide' + k + '-' + i).moveRing(dist(k ? s.c : s.a, p));
     } else if (drag.key === 'move' || (s.mode && s.locked && drag.key === 'a')) {
       s.a = rotate(drag.a, drag.p, p);
       s.b = rotate(drag.b, drag.p, p);
+      s.seeded = false;
     } else place(drag.key, point(p), false);
     if ($('value')) $('value').textContent = fmt(lengthM());
   }
   queue();
 };
-canvas.onpointerup = (e) => {
-  if (drag?.id !== e.pointerId) return;
-  let p = pos(e)[2];
-  if (!drag.moved && p && !drag.key) {
-    place(target, point(p), false);
-    if (s.mode && !s.locked) target = target === 'a' ? 'b' : 'a';
+function finishPointer(e, cancel) {
+  const touch = touches.delete(e.pointerId);
+  if (touch && pinch) {
+    // The remaining finger starts a fresh pan and can never become a tap.
+    pinch = null;
+    const [[id, [x, y]]] = touches;
+    drag = { x, y, id, center: s.center, moved: true };
+    queue();
+    return;
   }
+  if (drag?.id !== e.pointerId) return;
+  const { key, moved } = drag;
   drag = null;
-  ui();
-};
-canvas.onpointercancel = () => {
-  drag = null;
-  ui();
-};
+  if (!cancel && !moved) {
+    const [x, y, p] = pos(e);
+    if (touch && hoverCross(x, y, 20)) return;
+    if (!key && p) {
+      if (touch) confirmPlacement(p);
+      else setMapPoint(p);
+    }
+  } else ui();
+}
+canvas.onpointerup = (e) => finishPointer(e, false);
+canvas.onpointercancel = canvas.onlostpointercapture = (e) => finishPointer(e, true);
 function zoom(k) {
+  hidePlacement();
   s.z = clamp(s.z * k, 0.6, 16);
   queue();
 }
 canvas.onwheel = (e) => {
   e.preventDefault();
+  const [x, y, p] = pos(e);
+  zoomAnchor = { x, y, p };
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    zoomTimer = null;
+    queue();
+  }, 140);
   zoom(Math.exp(-e.deltaY * 0.0015));
 };
 $('plus').onclick = () => zoom(1.35);
@@ -115,10 +189,11 @@ $('measure').onclick = () => {
   ui();
 };
 $('reset').onclick = () => {
-  $('scheduled').checked = false;
   let { mode, theme, proj } = s;
   s = { ...start(), mode, theme, proj };
   if (mode) seedMeasure();
+  setFlight();
+  $('notice').textContent = '';
   target = 'a';
   focusMap();
   ui();
@@ -151,7 +226,7 @@ $('about').onclick = () => {
   $('modal').showModal();
 };
 $('share').onclick = () => {
-  let hash = '#' + encodeURIComponent(JSON.stringify(s)),
+  let hash = viewCode(),
     local = location.protocol === 'file:';
   $('info').innerHTML =
     '<h2>' +
@@ -174,18 +249,41 @@ $('share').onclick = () => {
     }
   };
   $('open').onclick = () => {
-    location.hash = $('link').value.split('#').pop();
-    load();
-    target = 'a';
-    ui();
+    const code = $('link').value.trim().split('#').pop();
+    if (!load(code)) {
+      $('link').setCustomValidity('Invalid Quill view. Check the complete link or code.');
+      $('link').reportValidity();
+      return;
+    }
     $('modal').close();
+    ui();
+    // Use the validated code, including for offline files.
+    location.hash = code;
   };
+  $('link').oninput = () => $('link').setCustomValidity('');
 };
-window.onhashchange = () => {
-  load();
-  target = 'a';
+function openLocation() {
+  if (!location.hash) return;
+  if (!load(location.hash)) {
+    $('notice').textContent = 'Invalid view link';
+    return;
+  }
   ui();
+}
+window.onhashchange = () => {
+  openLocation();
+  remember();
 };
+let restored = false;
+try {
+  // Reload only. A fresh navigation, including a new shared link, gets its own view.
+  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+    const saved = JSON.parse(sessionStorage.getItem('quillView'));
+    if (saved?.url === location.href) restored = load(saved.code);
+  }
+} catch { /* Storage may be disabled in embeds. */ }
+if (!restored && location.hash && !load(location.hash))
+  $('notice').textContent = 'Invalid view link';
 new ResizeObserver(resize).observe(canvas);
 resize();
 ui();

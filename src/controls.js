@@ -2,16 +2,15 @@
 const past = [],
   future = [];
 function snapshot() {
-  return JSON.stringify({
-    s,
-    target,
-    scheduled: $('scheduled').checked,
-    date: $('leaveDate').value,
-    time: $('leaveTime').value,
-    speed: $('speed').value,
-    speedUnit: $('speedUnit').value,
-  });
+  return JSON.stringify({ s, target, flight: flightSettings() });
 }
+function saveView() {
+  if ($('notice').textContent) return;
+  try {
+    sessionStorage.setItem('quillView', JSON.stringify({ url: location.href, code: viewCode() }));
+  } catch { /* Storage is optional in private or embedded contexts. */ }
+}
+window.addEventListener('pagehide', saveView);
 let currentView = snapshot(),
   lastEdit = '',
   lastTime = 0,
@@ -29,6 +28,7 @@ function remember() {
   if (!gesture || lastEdit !== gesture || now - lastTime > 480) past.push(currentView);
   if (past.length > 80) past.shift();
   currentView = next;
+  saveView();
   lastTime = now;
   lastEdit = gesture;
   future.length = 0;
@@ -40,15 +40,12 @@ function restore(from, to) {
   let state = JSON.parse(from.pop());
   s = state.s;
   target = state.target;
-  $('scheduled').checked = state.scheduled;
-  $('leaveDate').value = state.date;
-  $('leaveTime').value = state.time;
-  $('speed').value = state.speed;
-  $('speedUnit').value = state.speedUnit;
+  setFlight(state.flight);
   ui();
   flight();
   nearby();
   currentView = snapshot();
+  saveView();
   lastEdit = '';
   syncHistory();
 }
@@ -87,7 +84,8 @@ window.addEventListener('blur', () => {
 document.addEventListener('keydown', (e) => {
   if ($('tour').open || $('modal').open) return;
   if (e.key === 'Escape' && document.body.classList.contains('clean')) leaveFull();
-  if (!(e.ctrlKey || e.metaKey) || e.target.matches('input,textarea,[contenteditable]')) return;
+  if (!(e.ctrlKey || e.metaKey) || e.target.isContentEditable ||
+      e.target.matches('textarea,input:not([type="range"]):not([type="checkbox"]):not([type="button"])')) return;
   let k = e.key.toLowerCase();
   if (k !== 'z' && k !== 'y') return;
   e.preventDefault();
@@ -150,7 +148,7 @@ function leaveFull() {
 document.addEventListener('fullscreenchange', () => cleanMode(!!document.fullscreenElement));
 $('leaveFull').onclick = leaveFull;
 
-const mobileLayout = matchMedia('(max-width: 800px)');
+const mobileLayout = matchMedia('(max-width: 800px), (max-width: 999px) and (max-height: 540px)');
 const mobileButtons = [...$('mobilePanels').querySelectorAll('button')];
 function showMobilePanel(panel) {
   if (!mobileLayout.matches) return;
@@ -188,13 +186,18 @@ function fitMobileViewport() {
   const viewport = window.visualViewport;
   if (!viewport || !mobileLayout.matches || viewport.scale !== 1) {
     document.body.style.removeProperty('--mobile-height');
+    document.body.style.removeProperty('--mobile-top');
+    document.body.classList.remove('keyboard');
     return;
   }
   document.body.style.setProperty('--mobile-height', viewport.height + 'px');
+  document.body.style.setProperty('--mobile-top', viewport.offsetTop + 'px');
+  document.body.classList.toggle('keyboard', innerHeight - viewport.height > 110);
   const input = document.activeElement;
-  if (input?.matches('.location input')) input.scrollIntoView({ block: 'nearest' });
+  if (input?.matches('.location input')) requestAnimationFrame(() => revealSearch(input));
 }
 window.visualViewport?.addEventListener('resize', fitMobileViewport);
+window.visualViewport?.addEventListener('scroll', fitMobileViewport);
 mobileLayout.addEventListener('change', fitMobileViewport);
 fitMobileViewport();
 

@@ -1,5 +1,6 @@
 const localities = require('./data/localities.json');
 const populations = require('./data/population.json');
+const regionNames = require('./data/regions.json');
 const fs = require('fs'),
   read = (f) =>
     fs.readFileSync(
@@ -15,9 +16,10 @@ const fs = require('fs'),
     .map(({ properties: p }) => [
       p.longitude,
       p.latitude,
-      p.name,
-      [(p.adm1name || '').replace(/^[\u0060’‘']+/, ''), p.adm0name].filter(Boolean).join(', '),
-      null,
+      p.name.replace(/\s+/g, ' ').trim(),
+      regionNames[p.ne_id] || [(p.adm1name || '').replace(/^[\u0060’‘']+/, ''), p.adm0name].filter(Boolean).join(', '),
+      [p.nameascii, p.namealt, p.ne_id === 1159151575 ? 'New York City' : '']
+        .filter((alias) => alias && alias !== p.name).join('|'),
       null,
       ...(populations[p.ne_id] || [null, null, null]),
       localities[p.ne_id] || null,
@@ -50,6 +52,8 @@ let parts = {
   CREDITS: JSON.stringify(credits),
   APP:
     '/* Quill - Distance Atlas\n' + fs.readFileSync('LICENSE', 'utf8') + '*/\n' +
+    read('search.js') +
+    '\n' +
     read('app.js') +
     '\n' +
     read('city-index.js') +
@@ -65,6 +69,8 @@ let parts = {
     read('controls.js'),
 };
 fs.mkdirSync('dist', { recursive: true });
+// Pages serves an SPA fallback for unknown paths unless a top-level 404 page exists.
+fs.copyFileSync('src/404.html', 'dist/404.html');
 fs.writeFileSync(
   'dist/index.html',
   read('template.html').replace(/\/\*(\w+)\*\//g, (_, k) =>

@@ -11,7 +11,7 @@ How far could you fly from Philadelphia in two hours? Which cities sit just insi
 1. Choose **Rings** and search for a city, airport code or latitude and longitude. Add up to three radii around each of two centers.
 2. Open **Cities near the ring**. Select a ring, adjust the search band and hover over a result to locate it. The list ranks places by reported population across sources.
 3. Switch to **Measure** to compare two endpoints. Enable the clock on the map toolbar and open **Flight time estimate** to try a local departure time.
-4. Export PNG or SVG for a presentation, or GeoJSON points and lines for GIS. On a hosted copy, **Share** creates a link containing map settings and locations. Review those locations before sharing.
+4. Export PNG or SVG for a presentation, or GeoJSON points and lines for GIS. On a hosted copy, **Share** creates a link containing map settings, locations and flight details. Review them before sharing.
 
 ## Run locally
 
@@ -20,16 +20,28 @@ Install Node.js 22 or newer. From the repository root run
 ```sh
 node build.cjs
 node tests/city-index.cjs
+node tests/place-search.cjs
 ```
 
 Open **dist/index.html** in a browser. The build needs no package installation, database or API key. Geography, airport and population data are bundled for offline use.
+
+Refreshing the tab preserves the current map and flight settings when session storage is available. On touch screens, pinch to zoom and confirm a tapped coordinate before moving a center. On a keyboard, use the arrow keys and Enter to choose a search result or Escape to dismiss it.
+
+For the optional UI integration tests, use Node.js 22.13 or newer and run
+
+```sh
+npm install --no-save --no-package-lock linkedom@0.18.12 @napi-rs/canvas@0.1.100
+node tests/ui.cjs
+```
+
+These tests run the built scripts in a simulated DOM with native canvas rendering. Check mobile layout, the on-screen keyboard and full screen on a physical device before publishing.
 
 ## Edit and publish
 
 | File | Purpose |
 | --- | --- |
 | src/template.html and src/style.css | Page structure, labels and themes |
-| src/app.js | Map rendering, projections, location search and ring controls |
+| src/app.js and src/search.js | Map rendering, projections, location search and ring controls |
 | src/city-index.js and src/explore.js | Nearby city search, highlights, intersections and distance bands |
 | src/extras.js | Time zones, coordinates and flight clocks |
 | src/controls.js and src/events.js | Input, undo, full screen, tour and sharing |

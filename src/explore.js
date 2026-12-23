@@ -75,9 +75,16 @@ function showCrossings() {
   }
   ctx.restore();
 }
-function hoverCross(x, y) {
-  let t = $('coords'),
-    hit = intersections.find((v) => Math.hypot(v.x - x, v.y - y) < 11);
+function hoverCross(x, y, distance = 11) {
+  const t = $('coords');
+  let hit;
+  for (const cross of intersections) {
+    const gap = Math.hypot(cross.x - x, cross.y - y);
+    if (gap < distance) {
+      distance = gap;
+      hit = cross;
+    }
+  }
   t.hidden = !hit;
   if (!hit) return false;
   t.textContent = hit.p
@@ -89,7 +96,9 @@ function hoverCross(x, y) {
   t.style.top = (y < 43 ? y + 14 : y - 39) + 'px';
   return true;
 }
-canvas.addEventListener('pointerleave', () => ($('coords').hidden = true));
+canvas.addEventListener('pointerleave', (e) => {
+  if (e.pointerType !== 'touch') $('coords').hidden = true;
+});
 function snapRadius(k, i, m, slider = false) {
   if (!s.c || s.ratios[i] || !$('snap')?.checked) return m;
   let d = dist(s.a, s.c),
@@ -333,7 +342,7 @@ function drawHalos(used, anchors) {
     crowded = candidates.length > 10;
   let pins = visible.map(({ city }) => projection(city));
   ctx.save();
-  ctx.font = '12px Segoe UI';
+  ctx.font = '12px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
   let names = [];
@@ -646,6 +655,7 @@ $('places').onclick = (e) => {
       target = k;
     }
     s.mode = 0;
+    delete s.pan;
     s.center = s.c ? d3.geoInterpolate(s.a, s.c)(0.5) : s.a.slice(0, 2);
     ui();
     $('panel').scrollIntoView({ block: 'nearest' });
@@ -689,6 +699,7 @@ function wireExtras() {
         let q = original || point([p[0] >= 0 ? p[0] - 180 : p[0] + 180, -p[1]]);
         if (!original) antipodeOrigins.set(q, p);
         place(k, q, false);
+        delete s.pan;
         s.center = q.slice(0, 2);
         target = k;
         ui();
@@ -715,7 +726,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 function pngMap() {
-  draw();
+  if (!canvas.width || !canvas.height) return;
+  draw(true);
   let out = document.createElement('canvas');
   out.width = canvas.width;
   out.height = canvas.height;

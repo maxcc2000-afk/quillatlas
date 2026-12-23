@@ -79,8 +79,17 @@ const zoneLines = {
   type: 'MultiLineString',
   coordinates: zones.flatMap((z) => z[5].map(traceZoneRing)),
 };
+// The simplified polygons lose narrow sections along these borders.
+const placeZones = [
+  [-70.761635, 7.090664, 'America/Bogota'], // Arauca
+  [-70.7369, 7.06888, 'America/Bogota'],    // AUC
+  [91.279999, 23.835404, 'Asia/Kolkata'],  // Agartala
+  [91.240402, 23.886999, 'Asia/Kolkata'],  // IXA
+];
 function zoneAt(p) {
   let [x, y] = p;
+  for (const [lon, lat, zone] of placeZones)
+    if (Math.abs(x - lon) < 0.005 && Math.abs(y - lat) < 0.005) return zone;
   for (let [name, l, b, r, t, rings] of zones) {
     if (x < l || x > r || y < b || y > t) continue;
     if (
@@ -225,7 +234,7 @@ function drawZoneBadges() {
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 11px Segoe UI';
+  ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
   ctx.letterSpacing = '0px';
   for (let [x, y, width, t, light] of zoneBadges) {
     ctx.fillStyle = light ? '#fffaf5' : '#122938';
@@ -266,10 +275,10 @@ function waterAndZones() {
   if (s.labels !== 2) {
     let vintage = s.theme === 'Vintage Atlas';
     bg.font = vintage
-      ? 'italic 15px Georgia'
+      ? 'italic 15px Georgia, serif'
       : s.theme === 'Blueprint'
         ? '12px monospace'
-        : '500 11px Segoe UI';
+        : '500 11px "Segoe UI", system-ui, sans-serif';
     bg.fillStyle = {
       'Light Gray': '#506a74',
       'Vintage Atlas': '#395f66',
@@ -295,7 +304,7 @@ function waterAndZones() {
     }
   }
   if (s.zones) {
-    bg.font = '600 11px Segoe UI';
+    bg.font = '600 11px "Segoe UI", system-ui, sans-serif';
     bg.letterSpacing = '0px';
 
     // Follow the upper limb until the viewport clips it, then follow the screen edge.

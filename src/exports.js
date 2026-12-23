@@ -209,7 +209,7 @@ function vectorMap() {
     track(bg);
     track(ctx);
     cacheKey = '';
-    draw();
+    draw(true);
   } finally {
     restore.forEach((fn) => fn());
   }
