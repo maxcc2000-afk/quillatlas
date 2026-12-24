@@ -1124,9 +1124,9 @@ function draw(exporting = false) {
   marks = [];
   paths = [];
   // A changing city count resizes the inspector. Keep the label obstacles from
-  // pointer-down until release so that a ring edit can reuse the cached map.
-  const resizingRing = drag?.moved && drag.key?.startsWith('ring');
-  if (!resizingRing || exporting === true) updateObstacles();
+  // pointer-down until release so moving a center or radius can reuse the map.
+  const draggingHandle = drag?.moved && drag.key;
+  if (!draggingHandle || exporting === true) updateObstacles();
   ctx.clearRect(0, 0, w, h);
   r = Math.min((w - mapLeft) * 0.46, h * 0.438) * s.z;
   let x = (w + mapLeft) / 2,

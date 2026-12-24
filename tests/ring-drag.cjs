@@ -123,6 +123,55 @@ function replay() {
       }
     }
 
+    for (const proj of ['3D Globe', 'Equal Earth']) {
+      for (const mode of ['closed', 'top 5', 'all']) {
+        s = { ...start(), proj, zones: true, z: 2, unit: 'km', r: [3000000, 2000000, 1000000] };
+        $('near').open = mode !== 'closed';
+        $('halos').checked = true;
+        $('count').value = mode === 'all' ? '7342' : '5';
+        $('global').checked = mode === 'all';
+        ui();
+        draw();
+        draw();
+        const { left, top } = canvas.getBoundingClientRect();
+        const [x, y] = projectMarker(s.a);
+        const pointer = (i) => ({ pointerId: 1, pointerType: 'mouse', button: 0,
+          clientX: left + x + i * 4, clientY: top + y + i * 2 });
+        canvas.onpointerdown(pointer(0));
+        check(drag?.key === 'a', proj + ': missed the centroid for profiling');
+        const times = [];
+        let rebuilds = 0;
+        changes.takeRecords();
+        for (let i = 1; i <= 32; i++) {
+          const event = pointer(i), key = cacheKey, start = performance.now();
+          canvas.onpointermove(event);
+          draw();
+          list.getBoundingClientRect();
+          times.push(performance.now() - start);
+          if (key !== cacheKey) rebuilds++;
+          check(dist(s.a, pos(event)[2]) < 0.01, proj + ': center did not track the pointer');
+        }
+        const mutations = changes.takeRecords().length;
+        times.sort((a, b) => a - b);
+        results.push({ fixture: proj, mode: 'centroid · ' + mode, frames: times.length,
+          meanMs: +(times.reduce((a, b) => a + b) / times.length).toFixed(2),
+          p95Ms: +times[30].toFixed(2), rebuilds, mutations });
+        check(!rebuilds, proj + ': the inspector invalidated the basemap during centroid drag');
+        if (mode !== 'closed') check(mutations > 0, proj + ': city results stopped updating during centroid drag');
+        const release = pointer(33), expectedPoint = pos(release)[2];
+        canvas.onpointerup(release);
+        draw();
+        check(!drag && dist(s.a, expectedPoint) < 0.01, proj + ': missed the centroid release position');
+        if ($('near').open) {
+          const { meters } = bandSettings(s.r[0]);
+          const expected = cities.filter((city) => Math.abs(dist(city, s.a) - s.r[0]) <= meters &&
+            ($('global').checked || onMap(city)));
+          check(nearMatches.length === expected.length && nearMatches.every(({ city }) => expected.includes(city)),
+            proj + ': stale city matches after centroid release');
+        }
+      }
+    }
+
     // A pointer can cross a curved world edge between two events. Start close
     // to the seam so a growing ring meets the edge well before its limit.
     for (const proj of ['3D Globe', 'Mollweide', 'Robinson']) {
@@ -412,5 +461,5 @@ if (browser === '--manual') {
   if (result.status || !report) throw Error('No drag report. ' + result.stderr.slice(-300));
   const rows = JSON.parse(report[1]);
   console.table(rows);
-  if (rows.length !== 31 || rows.some((r) => r.failure)) process.exitCode = 1;
+  if (rows.length !== 37 || rows.some((r) => r.failure)) process.exitCode = 1;
 }
