@@ -148,8 +148,6 @@ function leaveFull() {
 document.addEventListener('fullscreenchange', () => cleanMode(!!document.fullscreenElement));
 $('leaveFull').onclick = leaveFull;
 
-const mobileLayout = matchMedia('(max-width: 800px), (max-width: 999px) and (max-height: 540px)');
-const mobileButtons = [...$('mobilePanels').querySelectorAll('button')];
 function showMobilePanel(panel) {
   if (!mobileLayout.matches) return;
   if (panel === 'near' && !nearbyAvailable()) panel = 'measureTools';
@@ -159,6 +157,7 @@ function showMobilePanel(panel) {
   $('near').open = panel === 'near';
   for (const button of mobileButtons)
     button.setAttribute('aria-expanded', String(button.dataset.panel === panel));
+  queue();
 }
 for (const button of mobileButtons)
   button.onclick = () => {
@@ -178,7 +177,15 @@ function setHeaderActions(open) {
 $('moreActions').onclick = () =>
   setHeaderActions($('moreActions').getAttribute('aria-expanded') !== 'true');
 document.addEventListener('click', (event) => {
-  if (!event.target.closest('#moreActions')) setHeaderActions(false);
+  if (!event.target.closest('#moreActions, #export, #popup')) setHeaderActions(false);
+});
+document.addEventListener('keydown', (event) => {
+  const trigger = $('moreActions');
+  if (event.key !== 'Escape' || event.defaultPrevented || trigger.getAttribute('aria-expanded') !== 'true')
+    return;
+  event.preventDefault();
+  setHeaderActions(false);
+  trigger.focus({ preventScroll: true });
 });
 
 new ResizeObserver(resize).observe($('stage'));

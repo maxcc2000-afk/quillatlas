@@ -3,15 +3,21 @@ let intersections = [],
   nearTimer,
   nearMatches = [],
   snapTimer;
-let obstacles = [];
+let obstacles = [], mapLeft = 0;
 function updateObstacles() {
   obstacles = [];
+  mapLeft = 0;
 
   let mapRect = canvas.getBoundingClientRect();
-  for (let el of document.querySelectorAll(innerWidth < 1000 ? '.zoom' : 'main>.stack,.zoom')) {
+  for (let el of document.querySelectorAll('main > .stack, #mapTools')) {
     let b = el.getBoundingClientRect();
     if (!b.width || !b.height) continue;
-    obstacles.push([b.left - mapRect.left, b.top - mapRect.top, b.width, b.height]);
+    const x = b.left - mapRect.left, y = b.top - mapRect.top;
+    if (y >= h || y + b.height <= 0) continue;
+    obstacles.push([x, y, b.width, b.height]);
+    // Compact side drawers leave their regular view centered in the open area.
+    if (innerWidth < 1000 && el.id !== 'mapTools' && Math.abs(x) < 3 && b.width < w * 0.7)
+      mapLeft = Math.max(mapLeft, b.width);
   }
 }
 function covered(l, t, width = 0, height = 0) {
@@ -76,7 +82,6 @@ function showCrossings() {
   ctx.restore();
 }
 function hoverCross(x, y, distance = 11) {
-  const t = $('coords');
   let hit;
   for (const cross of intersections) {
     const gap = Math.hypot(cross.x - x, cross.y - y);
@@ -85,16 +90,33 @@ function hoverCross(x, y, distance = 11) {
       hit = cross;
     }
   }
-  t.hidden = !hit;
   if (!hit) return false;
-  t.textContent = hit.p
-    .slice()
-    .reverse()
-    .map((n, i) => Math.abs(n).toFixed(4) + '°' + (i ? (n < 0 ? 'W' : 'E') : n < 0 ? 'S' : 'N'))
-    .join('   ');
-  t.style.left = clamp(x - t.offsetWidth / 2, 4, w - t.offsetWidth - 4) + 'px';
-  t.style.top = (y < 43 ? y + 14 : y - 39) + 'px';
+  showPointCoordinates(hit.p, x, y);
   return true;
+}
+function showPointCoordinates(p, x, y, coordsShown = false) {
+  const t = $('coords');
+  const [coords, offset] = t.children;
+  const text = coordsShown ? '' : cardinal(p, 4);
+  const zone = pointZoneLabel(p);
+  if (coords.textContent !== text) coords.textContent = text;
+  if (offset.textContent !== zone) offset.textContent = zone;
+  coords.hidden = !text;
+  offset.hidden = !zone;
+  t.hidden = false;
+  t.style.left = clamp(x - t.offsetWidth / 2, 4, w - t.offsetWidth - 4) + 'px';
+  const above = y - t.offsetHeight - 10;
+  t.style.top = clamp(above < 4 ? y + 14 : above, 4, h - t.offsetHeight - 4) + 'px';
+}
+function hoverEndpoint(x, y, distance = 9) {
+  if (!s.zones) return false;
+  for (const [key, u, v, coordsShown] of marks) {
+    if (Math.hypot(u - x, v - y) < distance) {
+      showPointCoordinates(s[key], x, y, coordsShown);
+      return true;
+    }
+  }
+  return false;
 }
 canvas.addEventListener('pointerleave', (e) => {
   if (e.pointerType !== 'touch') $('coords').hidden = true;
@@ -289,7 +311,7 @@ function drawCityPreview(used) {
       }
     }
     const clear = ([l, t]) =>
-      !used.some(([a, b, c]) => l < a + c && l + width > a && t < b + 25 && t + 28 > b);
+      !used.some(([a, b, c, height = 24]) => l < a + c && l + width > a && t < b + height + 1 && t + 28 > b);
     box = candidates.find(clear) || candidates[0] || [w / 2 - width / 2, 10];
   }
   const [l, t] = box;
@@ -387,7 +409,7 @@ function drawHalos(used, anchors) {
           continue;
         if (
           used.some(
-            ([x, j, k]) => l < x + k + 3 && l + width > x - 3 && t + 18 > j && t < j + 25,
+            ([x, j, k, height = 24]) => l < x + k + 3 && l + width > x - 3 && t + 18 > j && t < j + height + 1,
           ) ||
           cityLabels.some(([x, j, k]) => l < x + k && l + width > x && t + 18 > j && t < j + 19)
         )

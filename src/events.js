@@ -86,18 +86,125 @@ canvas.onpointerdown = (e) => {
       return;
     }
   }
-  if (!p) return;
-  if (!touch && hoverCross(x, y)) return;
-  if (!touch) canvas.setPointerCapture(e.pointerId);
   let key = nearestHandle(x, y, touch);
-  if (!key && s.mode && s.locked &&
+  if (!p && !s[key]) key = null;
+  if (!p && !key && globe) return;
+  if (p && !touch && hoverCross(x, y)) return;
+  if (!touch) canvas.setPointerCapture(e.pointerId);
+  if (p && !key && s.mode && s.locked &&
       paths.some((line) => line.some((q) => d3.geoDistance(p, q) * r < 15)))
     key = 'move';
-  drag = { x, y, p, key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
+  drag = { x, y, p: p || s[key], key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
+  if (key?.startsWith('ring')) drag.ringPoint = [x, y, p];
 };
-function resizeRingAt(key, p) {
-  const k = +key[4], i = +key[5];
-  $('slide' + k + '-' + i).moveRing(dist(k ? s.c : s.a, p));
+function resizeRingAt(gesture, x, y, p) {
+  const k = +gesture.key[4], i = +gesture.key[5];
+  const center = k ? s.c : s.a;
+  let meters;
+  if (p) {
+    gesture.ringPoint = [x, y, p];
+    meters = dist(center, p);
+  } else {
+    // Find the edge even when the browser skips directly from inside to outside.
+    const [u, v, inside] = gesture.ringPoint;
+    const dx = x - u, dy = y - v, pixels = Math.hypot(dx, dy);
+    if (!pixels) return;
+    let lo = 0, hi = 1, edge = inside;
+    while ((hi - lo) * pixels > 0.25) {
+      const mid = (lo + hi) / 2;
+      const candidate = inverse(u + mid * dx, v + mid * dy);
+      if (candidate) {
+        lo = mid;
+        edge = candidate;
+      } else hi = mid;
+    }
+    meters = dist(center, edge);
+    // Continue at a bounded rate based on how the radius changed approaching the edge.
+    const back = lo - 8 / pixels;
+    const sample = inverse(u + back * dx, v + back * dy);
+    const slope = sample ? (meters - dist(center, sample)) / 8
+      : (meters - dist(center, inside)) / Math.max(1, lo * pixels);
+    const limit = 0.55 * R / r;
+    meters += clamp(slope, -limit, limit) * (1 - lo) * pixels;
+  }
+  $('slide' + k + '-' + i).moveRing(meters);
+}
+function pointAtMapEdge(gesture, x, y) {
+  if (globe) {
+    const [cx, cy] = projection.translate();
+    const dx = x - cx, dy = y - cy;
+    const scale = (r - 0.1) / Math.hypot(dx, dy);
+    return inverse(cx + dx * scale, cy + dy * scale);
+  }
+
+  // Use the projected world outline, including curved and concave edges.
+  const key = [s.proj, ...projection.translate(), ...projection.rotate(), r].join(',');
+  if (gesture.outlineKey !== key) {
+    let first, previous;
+    gesture.outline = [];
+    gesture.outlineKey = key;
+    d3.geoStream(sphere, projection.stream({
+      polygonStart() {}, polygonEnd() {},
+      lineStart() { first = previous = null; },
+      point(u, v) {
+        const p = [u, v];
+        if (previous) gesture.outline.push([previous, p]);
+        else first = p;
+        previous = p;
+      },
+      lineEnd() { if (first && previous) gesture.outline.push([previous, first]); },
+    }));
+  }
+  // Radial contact follows the outline through a corner. Nearest-point contact
+  // would keep returning the same vertex throughout the entire outside corner.
+  const latitude = { 'Albers conic': 20, 'North polar': 90, 'South polar': -90 }[s.proj] || 0;
+  const [cx, cy] = projection([s.center[0], latitude]);
+  const rx = x - cx, ry = y - cy, rayLength = Math.hypot(rx, ry);
+  let best = Infinity, nearest, furthest = 0, crossing;
+  for (const [[a, b], [c, d]] of gesture.outline) {
+    const dx = c - a, dy = d - b, length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const t = clamp(((x - a) * dx + (y - b) * dy) / length ** 2, 0, 1);
+    const u = a + t * dx, v = b + t * dy, distance = (u - x) ** 2 + (v - y) ** 2;
+    if (distance < best) {
+      best = distance;
+      nearest = [u, v, -dy / length, dx / length];
+    }
+    const denominator = rx * dy - ry * dx;
+    if (Math.abs(denominator) < 1e-8) continue;
+    const along = ((a - cx) * dy - (b - cy) * dx) / denominator;
+    const segment = ((a - cx) * ry - (b - cy) * rx) / denominator;
+    if (along > furthest && along <= 1 && segment >= 0 && segment <= 1) {
+      furthest = along;
+      crossing = [cx + along * rx, cy + along * ry, -rx / rayLength, -ry / rayLength];
+    }
+  }
+  const edge = crossing || nearest;
+  if (!edge) return null;
+  const [u, v, dx, dy] = edge;
+  // A point on the outline can round onto the wrong side of the projection.
+  for (const inset of [0, 0.2, -0.2, 0.7, -0.7]) {
+    const p = inverse(u + inset * dx, v + inset * dy);
+    if (!p) continue;
+    if (Math.abs(p[1]) >= 89.5) p[1] = Math.sign(p[1]) * 90;
+    if (s.proj === 'Mercator') {
+      if (v - extent[0][1] < 0.5) p[1] = 90;
+      if (extent[1][1] - v < 0.5) p[1] = -90;
+    }
+    return p;
+  }
+  return null;
+}
+function movePointAt(gesture, x, y, p) {
+  p ||= pointAtMapEdge(gesture, x, y);
+  if (!p) return;
+  const key = gesture.key;
+  if (key === 'move' || (s.mode && s.locked && key === 'a')) {
+    s.a = rotate(gesture.a, gesture.p, p);
+    s.b = rotate(gesture.b, gesture.p, p);
+    s.seeded = false;
+  } else place(key, point(p), false);
+  if ($('value')) $('value').textContent = fmt(lengthM());
 }
 canvas.onpointermove = (e) => {
   const [x, y, p] = pos(e);
@@ -112,28 +219,23 @@ canvas.onpointermove = (e) => {
     }
   }
   if (!drag) {
-    if (e.pointerType !== 'touch') hoverCross(x, y);
+    if (e.pointerType !== 'touch' && !hoverCross(x, y) && !hoverEndpoint(x, y))
+      $('coords').hidden = true;
     return;
   }
   if (drag.id !== e.pointerId) return;
   const dx = x - drag.x, dy = y - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 8 : 4)) return;
   drag.moved = true;
+  $('coords').hidden = true;
   if (!drag.key) {
     s.center = [
       ((((drag.center[0] - dx / r / D) % 360) + 540) % 360) - 180,
       clamp(drag.center[1] + dy / r / D, -90, 90),
     ];
-  } else if (p) {
-    if (drag.key.startsWith('ring')) {
-      resizeRingAt(drag.key, p);
-    } else if (drag.key === 'move' || (s.mode && s.locked && drag.key === 'a')) {
-      s.a = rotate(drag.a, drag.p, p);
-      s.b = rotate(drag.b, drag.p, p);
-      s.seeded = false;
-    } else place(drag.key, point(p), false);
-    if ($('value')) $('value').textContent = fmt(lengthM());
-  }
+  } else if (drag.ringPoint) {
+    resizeRingAt(drag, x, y, p);
+  } else movePointAt(drag, x, y, p);
   queue();
 };
 function finishPointer(e, cancel) {
@@ -147,22 +249,22 @@ function finishPointer(e, cancel) {
     return;
   }
   if (drag?.id !== e.pointerId) return;
-  const { key, moved } = drag;
+  const gesture = drag;
+  const { key, moved } = gesture;
   drag = null;
-  if (moved && key?.startsWith('ring')) {
+  if (moved && gesture.ringPoint) {
     // Pointerup can be newer than the last coalesced move. Lost capture and
     // cancellation have no reliable position, so keep the last valid radius.
-    if (!cancel) {
-      const p = pos(e)[2];
-      if (p) resizeRingAt(key, p);
-    }
+    if (!cancel) resizeRingAt(gesture, ...pos(e));
     if ($('near').open && !$('halos').checked) nearby();
     queue();
     return;
   }
+  if (!cancel && moved && key) movePointAt(gesture, ...pos(e));
   if (!cancel && !moved) {
     const [x, y, p] = pos(e);
     if (touch && hoverCross(x, y, 20)) return;
+    if (touch && key) hoverEndpoint(x, y, 26);
     if (!key && p) {
       if (touch) confirmPlacement(p);
       else setMapPoint(p);

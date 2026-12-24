@@ -1,10 +1,10 @@
-function cardinal(p) {
+function cardinal(p, digits = 3) {
   return (
-    Math.abs(p[1]).toFixed(3) +
+    Math.abs(p[1]).toFixed(digits) +
     '°' +
     (p[1] < 0 ? 'S' : 'N') +
     ', ' +
-    Math.abs(p[0]).toFixed(3) +
+    Math.abs(p[0]).toFixed(digits) +
     '°' +
     (p[0] < 0 ? 'W' : 'E')
   );
@@ -56,29 +56,6 @@ for (let id of ['labels', 'degrees', 'zones'])
     flight();
     queue();
   };
-// D3 connects vertices by great-circle arcs. Keep shared edges
-// on the source line even if adjacent polygons split it at different points.
-// Follow the source longitude interval (including the long 86°S boundary).
-function traceZoneRing(ring) {
-  const line = [ring[0]];
-  for (let i = 1; i < ring.length; i++) {
-    const [x, y] = ring[i - 1],
-      [end, lat] = ring[i];
-    if (Math.abs(y) < 90 && Math.abs(end - x) > 0.25) {
-      const dir = Math.sign(end - x);
-      for (let k = Math.floor(dir * x * 4) + 1; k < dir * end * 4; k++) {
-        const lon = (dir * k) / 4;
-        line.push([lon, y + ((lat - y) * (lon - x)) / (end - x)]);
-      }
-    }
-    line.push(ring[i]);
-  }
-  return line;
-}
-const zoneLines = {
-  type: 'MultiLineString',
-  coordinates: zones.flatMap((z) => z[5].map(traceZoneRing)),
-};
 // The simplified polygons lose narrow sections along these borders.
 const placeZones = [
   [-70.761635, 7.090664, 'America/Bogota'], // Arauca
@@ -119,6 +96,23 @@ function offsetAt(name, date) {
   } catch {
     return null;
   }
+}
+function utcLabel(minutes) {
+  if (!minutes) return 'UTC';
+  const n = Math.abs(minutes);
+  return 'UTC' + (minutes < 0 ? '−' : '+') + Math.floor(n / 60) +
+    (n % 60 ? ':' + String(n % 60).padStart(2, '0') : '');
+}
+const pointZoneLabels = new WeakMap();
+function pointZoneLabel(p) {
+  if (!s.zones) return '';
+  const minute = Math.floor(zoneMoment() / 60000);
+  const cached = pointZoneLabels.get(p);
+  if (cached?.minute === minute) return cached.label;
+  const offset = offsetAt(zoneAt(p), minute * 60000);
+  const label = offset === null ? 'Time zone unavailable' : utcLabel(offset);
+  pointZoneLabels.set(p, { minute, label });
+  return label;
 }
 function signedMinutes(n) {
   return (
@@ -311,7 +305,7 @@ function waterAndZones() {
     const memo = new Map(),
       now = zoneMoment(),
       runs = [];
-    const cx = w / 2,
+    const cx = (w + mapLeft) / 2,
       cy = h * 0.476,
       inset = Math.min(42, r * 0.22),
       radius = r - inset;
@@ -347,13 +341,7 @@ function waterAndZones() {
     const shown = new Set();
     for (let { left, right, n } of runs.sort((a, b) => b.right - b.left - (a.right - a.left))) {
       if (shown.has(n) || right - left < 6) continue;
-      let t =
-        'UTC' +
-        (n
-          ? (n < 0 ? '−' : '+') +
-            Math.floor(Math.abs(n) / 60) +
-            (n % 60 ? ':' + (Math.abs(n) % 60) : '')
-          : '');
+      const t = utcLabel(n);
       for (let f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
         let x = left + (right - left) * f,
           y = !globe && extent[0][1] >= 42 ? extent[0][1] - 30 : bandY(x);

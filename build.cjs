@@ -1,6 +1,7 @@
-const localities = require('./data/localities.json');
-const populations = require('./data/population.json');
-const regionNames = require('./data/regions.json');
+const cities = require('./src/city-data.cjs');
+const zoneDisplayLines = require('./src/zone-display.cjs');
+const { zoneMesh } = require('./src/zone-mesh.cjs');
+const topojson = require('./vendor/topo.js');
 const fs = require('fs'),
   read = (f) =>
     fs.readFileSync(
@@ -10,20 +11,15 @@ const fs = require('fs'),
           ? 'vendor/'
           : 'src/') + f,
       'utf8',
-    ),
-  cities = require('./data/cities.json')
-    .features.sort((a, b) => b.properties.pop_max - a.properties.pop_max)
-    .map(({ properties: p }) => [
-      p.longitude,
-      p.latitude,
-      p.name.replace(/\s+/g, ' ').trim(),
-      regionNames[p.ne_id] || [(p.adm1name || '').replace(/^[\u0060’‘']+/, ''), p.adm0name].filter(Boolean).join(', '),
-      [p.nameascii, p.namealt, p.ne_id === 1159151575 ? 'New York City' : '']
-        .filter((alias) => alias && alias !== p.name).join('|'),
-      null,
-      ...(populations[p.ne_id] || [null, null, null]),
-      localities[p.ne_id] || null,
-    ]);
+    );
+const world = require('./data/map.json');
+const layers = require('./data/layers.json');
+const zones = read('zones.json');
+const nationalBorders = topojson.mesh(world, world.objects.countries, (a, b) => a !== b);
+const land = topojson.feature(world, world.objects.land).features.flatMap(({ geometry }) =>
+  geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates);
+const zoneLines = zoneDisplayLines(zoneMesh(JSON.parse(zones), land).paths, nationalBorders.coordinates,
+  layers.states.map((state) => state[3]));
 const notices = ['d3@7.9.0', 'projections', 'topojson-client@3.1.0', 'world-atlas@2.0.2'].map((n) =>
   read(n + '.txt')
     .trim()
@@ -42,10 +38,11 @@ const credits = [
 ].join('\n\n');
 let parts = {
   CSS: read('style.css'),
-  ZONES: read('zones.json'),
+  ZONES: zones,
+  ZONELINES: JSON.stringify(zoneLines),
   AREAS: read('areas.json'),
   AIRPORTS: read('airports.json'),
-  LAYERS: JSON.stringify({ ...require('./data/layers.json'), rivers: undefined }),
+  LAYERS: JSON.stringify({ ...layers, rivers: undefined }),
   LIBS: read('d3.js') + '\n;' + read('topo.js') + '\n;' + read('projections.js'),
   WORLD: read('map.json'),
   CITIES: JSON.stringify(cities),
@@ -53,6 +50,8 @@ let parts = {
   APP:
     '/* Quill - Distance Atlas\n' + fs.readFileSync('LICENSE', 'utf8') + '*/\n' +
     read('search.js') +
+    '\n' +
+    read('view-state.js') +
     '\n' +
     read('app.js') +
     '\n' +
@@ -71,6 +70,7 @@ let parts = {
 fs.mkdirSync('dist', { recursive: true });
 // Pages serves an SPA fallback for unknown paths unless a top-level 404 page exists.
 fs.copyFileSync('src/404.html', 'dist/404.html');
+fs.copyFileSync('docs/atlas.png', 'dist/social-preview.png');
 fs.writeFileSync(
   'dist/index.html',
   read('template.html').replace(/\/\*(\w+)\*\//g, (_, k) =>

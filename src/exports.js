@@ -232,24 +232,40 @@ function vectorMap() {
   );
 }
 $('export').onclick = () => {
+  const trigger = $('export');
   if (
     !popup(
-      $('export'),
-      '<div class="fileOptions"><button id="png">PNG image</button><button id="svg">SVG vector map</button><button id="geoLines">GeoJSON · Lines</button><button id="geoPoints">GeoJSON · Points</button></div>',
+      trigger,
+      '<div class="fileOptions" role="group" aria-label="Download formats"><button id="png">PNG image</button><button id="svg">SVG vector map</button><button id="geoLines">GeoJSON · Lines</button><button id="geoPoints">GeoJSON · Points</button></div>',
     )
   )
     return;
-  $('png').onclick = () => {
+  const formats = $('popup').querySelector('.fileOptions');
+  function closeFormats() {
     dismiss();
+    trigger.focus({ preventScroll: true });
+  }
+  formats.onkeydown = (event) => {
+    if (event.key !== 'Tab') return;
+    if (event.shiftKey && event.target === formats.firstElementChild) {
+      event.preventDefault();
+      closeFormats();
+    } else if (!event.shiftKey && event.target === formats.lastElementChild) {
+      closeFormats();
+    }
+  };
+  formats.firstElementChild.focus({ preventScroll: true });
+  $('png').onclick = () => {
+    closeFormats();
     pngMap();
   };
   $('svg').onclick = () => {
-    dismiss();
+    closeFormats();
     saveFile(new Blob([vectorMap()], { type: 'image/svg+xml;charset=utf-8' }), 'svg');
   };
   for (let points of [true, false])
     $(points ? 'geoPoints' : 'geoLines').onclick = () => {
-      dismiss();
+      closeFormats();
       let data = gisData(points);
       if (!data.features.length) {
         alert('Choose two different points to export a line.');

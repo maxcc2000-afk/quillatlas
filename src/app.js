@@ -130,6 +130,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (anchor && e.key === 'Escape') {
+    e.preventDefault();
     let b = anchor;
     dismiss();
     b.focus({ preventScroll: true });
@@ -507,21 +508,6 @@ function wireRings() {
   });
 }
 
-const start = () => ({
-  mode: 0,
-  c: null,
-  inks: ['#0090ff', '#ff791f', '#4046ed', '#be2451', '#00b99b', '#a971ff'],
-  ratios: [null, null],
-  r2: [1609344, 3218688],
-  a: [-75.1652, 39.9526, 'Philadelphia'],
-  b: [-87.6298, 41.8781, 'Chicago'],
-  r: [1609344, 3218688],
-  unit: 'mi',
-  locked: null,
-  view: 'Both',
-  center: [-72, 34],
-  z: 1,
-});
 let s = start(),
   target = 'a',
   w,
@@ -542,6 +528,30 @@ function flightSettings() {
   };
 }
 const defaultFlight = flightSettings();
+const mobileLayout = matchMedia('(max-width: 800px), (max-width: 999px) and (max-height: 540px)');
+const mobileButtons = [...$('mobilePanels').querySelectorAll('button')];
+function nearbySettings() {
+  return {
+    open: $('near').open === true,
+    ring: Math.max(0, $('sourceRing').selectedIndex),
+    count: +$('count').value,
+    global: $('global').checked,
+    halos: $('halos').checked,
+  };
+}
+const defaultNearby = { open: false, ring: 0, count: 5, global: false, halos: true };
+function setNearby(settings = defaultNearby) {
+  const choices = ringChoices();
+  syncOptions('sourceRing', choices);
+  $('sourceRing').selectedIndex = clamp(settings.ring, 0, choices.length - 1);
+  $('count').value = String(settings.count);
+  $('global').checked = settings.global;
+  $('halos').checked = settings.halos;
+  const open = settings.open && nearbyAvailable();
+  if (mobileLayout.matches && (open || document.body.dataset.mobilePanel === 'near'))
+    showMobilePanel(open ? 'near' : '');
+  else $('near').open = open;
+}
 function setFlight(f = defaultFlight) {
   $('scheduled').checked = f.scheduled;
   $('leaveDate').value = f.date;
@@ -552,7 +562,7 @@ function setFlight(f = defaultFlight) {
   $('route').selectedIndex = clamp(f.route, 0, $('route').options.length - 1);
 }
 function viewCode() {
-  return '#' + encodeURIComponent(JSON.stringify({ ...s, flight: flightSettings() }));
+  return encodeView({ ...s, flight: flightSettings(), nearby: nearbySettings() });
 }
 function validFlight(f) {
   if (!f || typeof f.scheduled !== 'boolean' ||
@@ -566,7 +576,7 @@ function validFlight(f) {
 }
 function load(code) {
   try {
-    const { flight, ...o } = JSON.parse(decodeURIComponent(code.replace(/^#/, '')));
+    const { flight, nearby, ...o } = JSON.parse(decodeURIComponent(code.replace(/^#/, '')));
     const pt = (p) =>
       Array.isArray(p) && p.length === 3 &&
       Number.isFinite(p[0]) && Math.abs(p[0]) <= 180 &&
@@ -587,12 +597,17 @@ function load(code) {
       (o.proj != null && (typeof o.proj !== 'string' || !Object.hasOwn(views, o.proj))) ||
       (o.theme != null && (typeof o.theme !== 'string' || !Object.hasOwn(styles, o.theme))) ||
       (o.locked !== null && (!Array.isArray(o.locked) || o.locked.length !== 2 || !o.locked.every(pt))) ||
-      (flight !== undefined && !validFlight(flight))
+      (flight !== undefined && !validFlight(flight)) ||
+      (nearby !== undefined && (!nearby || typeof nearby.open !== 'boolean' ||
+        !Number.isInteger(nearby.ring) || nearby.ring < 0 || nearby.ring > 5 ||
+        ![5, 10, 25, 7342].includes(nearby.count) ||
+        typeof nearby.global !== 'boolean' || typeof nearby.halos !== 'boolean'))
     ) return false;
     setupPairs(o, pt);
     s = o;
     target = 'a';
     setFlight(flight);
+    setNearby(nearby);
     $('notice').textContent = '';
     return true;
   } catch {
@@ -735,6 +750,7 @@ const views = {
 let globe = true,
   palette = styles.Midnight,
   extent,
+  flatPan,
   edgeBoxes = [];
 function setView(x, y) {
   const type = s.proj || '3D Globe';
@@ -743,6 +759,7 @@ function setView(x, y) {
   projection = views[type]().precision(0.45);
   if (globe) {
     projection.translate([x, y]).rotate([-s.center[0], -s.center[1]]).scale(r);
+    extent = d3.geoPath(projection).bounds(sphere);
   } else {
     let pole = type === 'North polar' ? -90 : type === 'South polar' ? 90 : 0,
       merc = type === 'Mercator',
@@ -750,27 +767,29 @@ function setView(x, y) {
     projection.rotate([-s.center[0], pole]);
     projection.fitExtent(
       [
-        [10, 12],
+        [mapLeft + 10, 12],
         [w - 10, h - 45],
       ],
       sphere,
     );
     r = projection.scale() * s.z;
     projection.scale(r).translate([x, y]);
-    let bounds = d3.geoPath(projection).bounds(sphere),
-      dy = y - projection([s.center[0], lat])[1];
-    let base = y - (bounds[0][1] + bounds[1][1]) / 2,
-      limit = Math.max(0, (bounds[1][1] - bounds[0][1]) / 2 - y + 14);
+    const bounds = d3.geoPath(projection).bounds(sphere);
+    const [[left, top], [right, bottom]] = bounds;
+    const midX = (left + right) / 2, midY = (top + bottom) / 2;
+    const fitY = (12 + h - 45) / 2;
+    // The extra width and height above the fitted view are available for panning.
+    // They shrink continuously on zoom-out, reaching zero at the fitted scale.
+    const allowance = Math.max(0, 1 - 1 / s.z) / (2 * r);
+    const maxX = (right - left) * allowance, maxY = (bottom - top) * allowance;
+    const focusY = clamp((midY - projection([s.center[0], lat])[1]) / r, -maxY, maxY);
     const [panX, panY] = s.pan || [0, 0];
-    // Keep part of the map visible after a large resize or repeated button zooms.
-    projection.translate([
-      x + clamp(panX * r, 12 - bounds[1][0], w - 12 - bounds[0][0]),
-      y + clamp(base + clamp(dy - base, -limit, limit) + panY * r,
-        12 - bounds[1][1], h - 12 - bounds[0][1]),
-    ]);
+    flatPan = [clamp(panX, -maxX, maxX), clamp(panY, -maxY - focusY, maxY - focusY)];
+    const dx = x - midX + flatPan[0] * r, dy = fitY - midY + (focusY + flatPan[1]) * r;
+    projection.translate([x + dx, y + dy]);
+    extent = [[left + dx, top + dy], [right + dx, bottom + dy]];
   }
   path.projection(projection);
-  extent = d3.geoPath(projection).bounds(sphere);
 }
 // Keep the point under the cursor (or pinch midpoint) fixed as scale changes.
 function anchorZoom({ x, y, p }, cx, cy) {
@@ -787,12 +806,12 @@ function anchorZoom({ x, y, p }, cx, cy) {
   }
   // A translation also works for oblique and polar projections, where rotating
   // longitude alone cannot hold a projected point fixed.
-  const [u, v] = projection(p), [a, b] = s.pan || [0, 0];
+  const [u, v] = projection(p), [a, b] = flatPan;
   s.pan = [a + (x - u) / r, b + (y - v) / r];
 }
 function inverse(x, y) {
   if (!r || !extent || w < 24 || h < 60) return null;
-  if (globe && Math.hypot(x - w / 2, y - h * 0.476) > r) return null;
+  if (globe && Math.hypot(x - (w + mapLeft) / 2, y - h * 0.476) > r) return null;
   if (!globe && (x < extent[0][0] || x > extent[1][0] || y < extent[0][1] || y > extent[1][1]))
     return null;
   let p = projection.invert([x, y]);
@@ -800,15 +819,24 @@ function inverse(x, y) {
   let q = projection(p);
   return Math.hypot(q[0] - x, q[1] - y) < 0.5 ? p : null;
 }
+function projectMarker(p) {
+  if (globe || Math.abs(p[1]) !== 90) return projection(p);
+  // Store the exact pole, but draw just inside the projection's numerical clip.
+  const antipode = (s.proj === 'North polar' && p[1] === -90) || (s.proj === 'South polar' && p[1] === 90);
+  const inset = (antipode ? 89.95 : 90) - 0.00001;
+  const [x, y] = projection([p[0], Math.sign(p[1]) * inset]);
+  return [clamp(x, extent[0][0], extent[1][0]), clamp(y, extent[0][1], extent[1][1])];
+}
 function edgeLabels() {
   edgeBoxes = [];
-  let cx = w / 2,
+  let cx = (w + mapLeft) / 2,
     cy = h * 0.476;
   function edge(t) {
     let dx = Math.cos(t),
       dy = Math.sin(t),
       a = 0,
-      b = Math.min((w / 2 - 24) / Math.abs(dx), (dy < 0 ? cy - 12 : h - 48 - cy) / Math.abs(dy));
+      b = Math.min((dx < 0 ? cx - 24 : w - cx - 24) / Math.abs(dx),
+        (dy < 0 ? cy - 12 : h - 48 - cy) / Math.abs(dy));
     if (globe) b = Math.min(b, r - 3 - Math.abs(dx) * 21 - Math.abs(dy) * 9);
     else {
       let fits = (k) =>
@@ -869,7 +897,6 @@ function syncViews() {
   $('proj').value = s.proj;
   hideTip();
   document.body.dataset.theme = s.theme;
-  document.body.classList.toggle('flat', s.proj !== '3D Globe');
 }
 for (let id of ['proj', 'theme'])
   $(id).onchange = (e) => {
@@ -886,7 +913,7 @@ function basemap(x, y, preview) {
     ...obstacles.flat(),
     s.labels,
     s.degrees,
-    s.zones && Math.floor(zoneMoment() / 60000),
+    !preview && s.zones && Math.floor(zoneMoment() / 60000),
     s.theme,
     s.proj,
     w,
@@ -1101,8 +1128,8 @@ function draw(exporting = false) {
   const resizingRing = drag?.moved && drag.key?.startsWith('ring');
   if (!resizingRing || exporting === true) updateObstacles();
   ctx.clearRect(0, 0, w, h);
-  r = Math.min(w * 0.46, h * 0.438) * s.z;
-  let x = w / 2,
+  r = Math.min((w - mapLeft) * 0.46, h * 0.438) * s.z;
+  let x = (w + mapLeft) / 2,
     y = h * 0.476;
   setView(x, y);
   if (zoomAnchor?.p) {
@@ -1110,6 +1137,10 @@ function draw(exporting = false) {
     setView(x, y);
   }
   zoomAnchor = null;
+  if (!globe && s.pan) {
+    if (flatPan[0] || flatPan[1]) s.pan = flatPan;
+    else delete s.pan;
+  }
   basemap(x, y, preview);
   const band = drawSearchBand();
   function line(coords, c) {
@@ -1153,14 +1184,14 @@ function draw(exporting = false) {
         ]
   )
     .filter((p) => !globe || d3.geoDistance(p, s.center) < 1.57)
-    .map(projection);
+    .map(projectMarker);
   if (!preview && band && $('halos').checked) {
     nearby(band);
     for (let { city } of visibleHighlights()) anchors.push(projection(city));
   }
   function label(p, name, c, large) {
     if (globe && d3.geoDistance(p, s.center) > 1.57) return;
-    let [xx, yy] = projection(p);
+    let [xx, yy] = projectMarker(p);
     if (yy < extent[0][1] || yy > extent[1][1]) return;
     ctx.font = large ? '600 14px "Segoe UI", system-ui, sans-serif' : palette[13];
     let width = ctx.measureText(name).width + 16,
@@ -1223,11 +1254,11 @@ function draw(exporting = false) {
       ctx.textAlign = 'center';
       ctx.fillText(name, left + width / 2, top + 16);
     });
+    return true;
   }
   for (let key of s.mode ? ['a', 'b'] : s.c ? ['a', 'c'] : ['a']) {
-    let p = s[key];
-    if (!globe || d3.geoDistance(p, s.center) < 1.57) marks.push([key, ...projection(p)]);
-    label(
+    const p = s[key];
+    const shown = label(
       p,
       s.mode
         ? key === 'a'
@@ -1239,6 +1270,10 @@ function draw(exporting = false) {
       s.mode ? s.measureColor : s.inks[key === 'a' ? 0 : 3],
       true,
     );
+    if (!globe || d3.geoDistance(p, s.center) < 1.57) {
+      const coordsShown = shown && s.zones && !(key === 'b' && s.locked) && !!coordinates(p[2]);
+      marks.push([key, ...projectMarker(p), coordsShown]);
+    }
   }
   if (!s.mode) s.r.forEach((m, i) => label(dest(s.a, m, 1.15), fmt(m), s.inks[i], true));
   if (!s.mode && s.c)
