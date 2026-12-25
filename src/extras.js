@@ -27,9 +27,14 @@ function coordinates(text) {
     lon = part(4);
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? point([lon, lat]) : null;
 }
+function degreeLevel(value) {
+  // Older shared views only toggled the labels. They always showed the grid.
+  if (value === false) return 1;
+  return value === 1 || value === 2 ? value : 0;
+}
 function mapButtons() {
   if (![0, 1, 2].includes(s.labels)) s.labels = 0;
-  s.degrees = s.degrees !== false;
+  s.degrees = degreeLevel(s.degrees);
   s.zones = s.zones === true;
   for (let p of [s.a, s.b, s.c]) if (p && /^-?\d+\.\d+, -?\d+\.\d+$/.test(p[2])) p[2] = cardinal(p);
   for (let id of ['labels', 'degrees', 'zones']) {
@@ -41,17 +46,22 @@ function mapButtons() {
               'Borders and oceans · Hide both',
               'Base labels and borders hidden · Show all',
             ][s.labels]
-          : (s[id] ? 'Hide ' : 'Show ') +
-            (id === 'zones' ? 'time zones' : 'latitude and longitude labels');
+          : id === 'degrees'
+            ? [
+                'Latitude and longitude labels and lines · Show lines only',
+                'Latitude and longitude lines only · Hide the grid',
+                'Latitude and longitude grid hidden · Show labels and lines',
+              ][s.degrees]
+            : (s.zones ? 'Hide ' : 'Show ') + 'time zones';
     el.title = title;
     el.setAttribute('aria-label', title);
-    if (id === 'labels') el.dataset.level = s.labels;
-    else el.setAttribute('aria-pressed', s[id]);
+    if (id === 'zones') el.setAttribute('aria-pressed', s.zones);
+    else el.dataset.level = s[id];
   }
 }
 for (let id of ['labels', 'degrees', 'zones'])
   $(id).onclick = () => {
-    s[id] = id === 'labels' ? (s.labels + 1) % 3 : !s[id];
+    s[id] = id === 'zones' ? !s.zones : (s[id] + 1) % 3;
     mapButtons();
     flight();
     queue();

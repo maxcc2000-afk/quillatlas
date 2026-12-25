@@ -735,6 +735,35 @@ function replay() {
       results.push({ fixture: proj, mode: 'shared detail scale and inactive zoom limits' });
     }
 
+    s = { ...start(), proj: 'Mercator', labels: 1, zones: false };
+    ui();
+    const paintGrid = paint;
+    let gridDrawn = false;
+    paint = function (shape, ...args) {
+      if (shape === grids.get(gridStep)) gridDrawn = true;
+      return paintGrid(shape, ...args);
+    };
+    try {
+      for (const level of [0, 1, 2, 0]) {
+        gridDrawn = false;
+        draw();
+        check($('degrees').dataset.level === String(level) && gridDrawn === (level !== 2) &&
+          !!edgeBoxes.length === (level === 0), 'Latitude and longitude did not cycle labels and lines together');
+        $('degrees').click();
+      }
+      check(load(encodeView({ ...s, degrees: false })), 'The legacy coordinate setting did not load');
+      ui();
+      gridDrawn = false;
+      cacheKey = '';
+      draw();
+      check(s.degrees === 1 && gridDrawn && !edgeBoxes.length, 'Legacy hidden labels did not retain grid lines');
+      $('degrees').click();
+      check(load(viewCode()) && s.degrees === 2, 'The hidden grid setting did not survive a shared view');
+    } finally {
+      paint = paintGrid;
+    }
+    results.push({ fixture: 'Latitude and longitude', mode: 'three grid modes and legacy view links' });
+
     s = { ...start(), mode: 1, zones: true };
     ui();
     $('flight').open = true;
@@ -810,5 +839,5 @@ if (browser === '--manual') {
   if (result.status || !report) throw Error('No drag report. ' + result.stderr.slice(-300));
   const rows = JSON.parse(report[1]);
   console.table(rows);
-  if (rows.length !== 70 || rows.some((r) => r.failure)) process.exitCode = 1;
+  if (rows.length !== 71 || rows.some((r) => r.failure)) process.exitCode = 1;
 }

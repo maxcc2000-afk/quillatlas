@@ -946,11 +946,12 @@ for (let id of ['proj', 'theme'])
   };
 
 function basemap(x, y, preview) {
+  const degrees = degreeLevel(s.degrees);
   let key = [
     preview,
     ...obstacles.flat(),
     s.labels,
-    s.degrees,
+    degrees,
     !preview && s.zones && Math.floor(zoneMoment() / 60000),
     s.theme,
     s.proj,
@@ -1016,11 +1017,14 @@ function basemap(x, y, preview) {
       0.6,
     );
 
-    gridStep = [30, 15, 10, 5, 2, 1, 0.5].find((n) => n * r * D <= 106) || 0.5;
-    if (!grids.has(gridStep))
-      grids.set(gridStep, d3.geoGraticule().step([gridStep, gridStep]).precision(2)());
-    const grid = grids.get(gridStep);
-    paint(grid, null, palette[9], 0.55);
+    let grid;
+    if (degrees !== 2) {
+      gridStep = [30, 15, 10, 5, 2, 1, 0.5].find((n) => n * r * D <= 106) || 0.5;
+      if (!grids.has(gridStep))
+        grids.set(gridStep, d3.geoGraticule().step([gridStep, gridStep]).precision(2)());
+      grid = grids.get(gridStep);
+      paint(grid, null, palette[9], 0.55);
+    }
     bg.setLineDash(s.theme === 'Light Gray' ? [] : [3, 2]);
     if (s.labels !== 2 && r >= 760 && s.z >= 1.65) layer(layers.states, Infinity, palette[5], 1.05);
     bg.setLineDash([]);
@@ -1067,7 +1071,7 @@ function basemap(x, y, preview) {
     bg.strokeStyle = palette[10];
     bg.fillStyle = palette[11];
     edgeBoxes = [];
-    if (s.degrees) edgeLabels(grid);
+    if (degrees === 0) edgeLabels(grid);
     if (!s.labels) regionNames();
     waterAndZones();
   }
