@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id),
   R = 6371008.8,
   D = Math.PI / 180,
   max = Math.PI * R,
+  minZoom = 0.6,
+  maxZoom = 16,
   colors = ['#dcff82', '#ffae79', '#83ddff', '#f8a2e2', '#fff4bc'],
   clamp = (n, a, b) => Math.min(b, Math.max(a, n)),
   esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';'),
@@ -108,6 +110,7 @@ function hideTip() {
 }
 function dismiss() {
   hideTip();
+  if (!$('popup').hidden) queue();
   $('popup').hidden = true;
   anchor?.setAttribute('aria-expanded', 'false');
   anchor = null;
@@ -123,6 +126,7 @@ function popup(button, content, above = false) {
   box.innerHTML = content;
   box.hidden = false;
   positionPopup(box, button, above);
+  queue();
   return true;
 }
 document.addEventListener('pointerdown', (e) => {
@@ -255,6 +259,7 @@ function wireMeasure() {
     panel.hidden = !panel.hidden;
     $('use').setAttribute('aria-expanded', String(!panel.hidden));
     $('use').textContent = 'Use this distance ' + (panel.hidden ? '▾' : '▴');
+    queue();
   };
   $('lock').onclick = () => {
     s.locked = s.locked ? null : [s.a, s.b];
@@ -516,6 +521,7 @@ let s = start(),
   frame,
   drag,
   marks = [],
+  ringMarks = [],
   paths = [];
 function flightSettings() {
   return {
@@ -530,22 +536,28 @@ function flightSettings() {
 const defaultFlight = flightSettings();
 const mobileLayout = matchMedia('(max-width: 800px), (max-width: 999px) and (max-height: 540px)');
 const mobileButtons = [...$('mobilePanels').querySelectorAll('button')];
+const allNearbyCount = 7342;
+const inViewNearby = 0;
 function nearbySettings() {
   return {
     open: $('near').open === true,
     ring: Math.max(0, $('sourceRing').selectedIndex),
     count: +$('count').value,
-    global: $('global').checked,
+    sort: $('nearSort').value,
+    global: $('global').disabled ? nearbyGlobalPreference : $('global').checked,
     halos: $('halos').checked,
   };
 }
-const defaultNearby = { open: false, ring: 0, count: 5, global: false, halos: true };
+const defaultNearby = { open: false, ring: 0, count: 5, sort: 'population', global: false, halos: true };
 function setNearby(settings = defaultNearby) {
   const choices = ringChoices();
   syncOptions('sourceRing', choices);
   $('sourceRing').selectedIndex = clamp(settings.ring, 0, choices.length - 1);
   $('count').value = String(settings.count);
+  $('nearSort').value = settings.sort ?? defaultNearby.sort;
   $('global').checked = settings.global;
+  $('global').disabled = false;
+  syncNearbyScope(settings.count);
   $('halos').checked = settings.halos;
   const open = settings.open && nearbyAvailable();
   if (mobileLayout.matches && (open || document.body.dataset.mobilePanel === 'near'))
@@ -593,14 +605,15 @@ function load(code) {
       !Array.isArray(o.center) || !pt([...o.center, '']) ||
       (o.pan != null && (!Array.isArray(o.pan) || o.pan.length !== 2 ||
         !o.pan.every((n) => Number.isFinite(n) && Math.abs(n) <= 20))) ||
-      !(Number.isFinite(o.z) && o.z >= 0.6 && o.z <= 16) ||
+      !(Number.isFinite(o.z) && o.z >= minZoom && o.z <= maxZoom) ||
       (o.proj != null && (typeof o.proj !== 'string' || !Object.hasOwn(views, o.proj))) ||
       (o.theme != null && (typeof o.theme !== 'string' || !Object.hasOwn(styles, o.theme))) ||
       (o.locked !== null && (!Array.isArray(o.locked) || o.locked.length !== 2 || !o.locked.every(pt))) ||
       (flight !== undefined && !validFlight(flight)) ||
       (nearby !== undefined && (!nearby || typeof nearby.open !== 'boolean' ||
         !Number.isInteger(nearby.ring) || nearby.ring < 0 || nearby.ring > 5 ||
-        ![5, 10, 25, 7342].includes(nearby.count) ||
+        ![inViewNearby, 5, 10, 25, allNearbyCount].includes(nearby.count) ||
+        (nearby.sort !== undefined && !['population', 'distance'].includes(nearby.sort)) ||
         typeof nearby.global !== 'boolean' || typeof nearby.halos !== 'boolean'))
     ) return false;
     setupPairs(o, pt);
@@ -747,6 +760,17 @@ const views = {
   Mollweide: d3.geoMollweide,
   'Winkel Tripel': d3.geoWinkel3,
 };
+const projectedScale = Object.fromEntries(Object.entries(views).map(([name, create]) => {
+  const latitude = { 'Albers conic': 35, 'North polar': 90, 'South polar': -90 }[name] || 0;
+  const reference = create().scale(1).rotate([0, Math.abs(latitude) === 90 ? -latitude : 0]);
+  const center = [0, latitude], step = 0.001;
+  const diameter = (angle) => {
+    const [x, y] = reference(dest(center, step * R, angle));
+    const [u, v] = reference(dest(center, step * R, angle + Math.PI));
+    return Math.hypot(x - u, y - v);
+  };
+  return [name, (diameter(0) + diameter(Math.PI / 2)) / (4 * step)];
+}));
 let globe = true,
   palette = styles.Midnight,
   extent,
@@ -754,10 +778,12 @@ let globe = true,
   edgeBoxes = [];
 function setView(x, y) {
   const type = s.proj || '3D Globe';
+  const viewScale = Math.min((w - mapLeft) * 0.46, h * 0.438);
   globe = type === '3D Globe';
   palette = styles[s.theme || 'Light Gray'];
   projection = views[type]().precision(0.45);
   if (globe) {
+    r = viewScale * s.z;
     projection.translate([x, y]).rotate([-s.center[0], -s.center[1]]).scale(r);
     extent = d3.geoPath(projection).bounds(sphere);
   } else {
@@ -772,7 +798,10 @@ function setView(x, y) {
       ],
       sphere,
     );
-    r = projection.scale() * s.z;
+    const fitScale = projection.scale();
+    // Retain each world overview, then converge on a shared ground scale by 3×.
+    const detailScale = viewScale / projectedScale[type];
+    r = d3.interpolateNumber(fitScale, Math.max(fitScale, detailScale))(clamp((s.z - 1) / 2, 0, 1)) * s.z;
     projection.scale(r).translate([x, y]);
     const bounds = d3.geoPath(projection).bounds(sphere);
     const [[left, top], [right, bottom]] = bounds;
@@ -780,7 +809,7 @@ function setView(x, y) {
     const fitY = (12 + h - 45) / 2;
     // The extra width and height above the fitted view are available for panning.
     // They shrink continuously on zoom-out, reaching zero at the fitted scale.
-    const allowance = Math.max(0, 1 - 1 / s.z) / (2 * r);
+    const allowance = Math.max(0, 1 - fitScale / r) / (2 * r);
     const maxX = (right - left) * allowance, maxY = (bottom - top) * allowance;
     const focusY = clamp((midY - projection([s.center[0], lat])[1]) / r, -maxY, maxY);
     const [panX, panY] = s.pan || [0, 0];
@@ -827,66 +856,75 @@ function projectMarker(p) {
   const [x, y] = projection([p[0], Math.sign(p[1]) * inset]);
   return [clamp(x, extent[0][0], extent[1][0]), clamp(y, extent[0][1], extent[1][1])];
 }
-function edgeLabels() {
+function edgeLabels(grid) {
   edgeBoxes = [];
-  let cx = (w + mapLeft) / 2,
-    cy = h * 0.476;
-  function edge(t) {
-    let dx = Math.cos(t),
-      dy = Math.sin(t),
-      a = 0,
-      b = Math.min((dx < 0 ? cx - 24 : w - cx - 24) / Math.abs(dx),
-        (dy < 0 ? cy - 12 : h - 48 - cy) / Math.abs(dy));
-    if (globe) b = Math.min(b, r - 3 - Math.abs(dx) * 21 - Math.abs(dy) * 9);
-    else {
-      let fits = (k) =>
-        [-21, 21].every((i) => [-9, 9].every((j) => inverse(cx + k * dx + i, cy + k * dy + j)));
-      if (!fits(b)) {
-        for (let i = 0; i < 11; i++) {
-          let m = (a + b) / 2;
-          if (fits(m)) a = m;
-          else b = m;
-        }
-        b = a;
-      }
+  if (w <= 52 || h <= 26) return;
+  const viewport = [26, 13, w - 26, h - 13];
+  const menus = obstacles.map(([l, t, width, height]) => [l - 25, t - 10, l + width + 25, t + height + 10]);
+  function clipped(x, y, dx, dy, [l, t, r, b], lo = 0, hi = 1) {
+    if ((!dx && (x < l || x > r)) || (!dy && (y < t || y > b))) return;
+    if (dx) {
+      lo = Math.max(lo, ((dx > 0 ? l : r) - x) / dx);
+      hi = Math.min(hi, ((dx > 0 ? r : l) - x) / dx);
     }
-    let u = cx + b * dx,
-      v = cy + b * dy;
-    return [u, v, inverse(u, v)];
+    if (dy) {
+      lo = Math.max(lo, ((dy > 0 ? t : b) - y) / dy);
+      hi = Math.min(hi, ((dy > 0 ? b : t) - y) / dy);
+    }
+    if (lo <= hi) return [lo, hi];
   }
-  let prev = edge(0),
-    seen = new Set(),
-    candidates = [];
-  for (let i = 1; i <= 720; i++) {
-    let cur = edge((i * Math.PI) / 360);
-    if (prev[2] && cur[2])
-      for (let k of [0, 1]) {
-        let a = prev[2][k],
-          b = cur[2][k];
-        if (Math.abs(a - b) > 180 || a === b) continue;
-        let n = Math.ceil(Math.min(a, b) / gridStep) * gridStep;
-        if (n > Math.max(a, b)) continue;
-        let f = (n - a) / (b - a),
-          u = prev[0] + f * (cur[0] - prev[0]),
-          v = prev[1] + f * (cur[1] - prev[1]);
-        candidates.push([k, n, u, v, k ? u / w : 1 - v / h]);
+  let latitude, previous, best, distance;
+  const stream = projection.stream({
+    lineStart() { previous = null; },
+    lineEnd() {},
+    point(u, v) {
+      const start = previous;
+      previous = [u, v];
+      if (!start) return;
+      const [x, y] = start, dx = u - x, dy = v - y;
+      const visible = clipped(x, y, dx, dy, viewport);
+      if (!visible) return;
+      const [lo, hi] = visible;
+      const forward = latitude ? dx >= 0 : dy <= 0;
+      let near = forward ? lo : hi;
+      const far = forward ? hi : lo;
+      const closest = latitude ? x + dx * near : h - (y + dy * near);
+      if (closest >= distance) return;
+      // Skip any blocked part of this line without changing its preferred side.
+      const hidden = [];
+      for (const menu of menus) {
+        const span = clipped(x, y, dx, dy, menu, lo, hi);
+        if (span) hidden.push(span);
       }
-    prev = cur;
+      hidden.sort((a, b) => forward ? a[0] - b[0] : b[1] - a[1]);
+      const inset = 1 / Math.max(1, Math.hypot(dx, dy));
+      for (const [a, b] of hidden) {
+        if (near >= a && near <= b) near = forward ? b + inset : a - inset;
+      }
+      if (forward ? near > far : near < far) return;
+      const px = x + dx * near, py = y + dy * near;
+      const score = latitude ? px : h - py;
+      if (score < distance) {
+        best = [px, py];
+        distance = score;
+      }
+    },
+  });
+  const candidates = [];
+  for (const coordinates of grid.coordinates) {
+    latitude = coordinates[0][1] === coordinates[1][1];
+    const degree = coordinates[0][latitude ? 1 : 0];
+    best = null;
+    distance = Infinity;
+    d3.geoStream({ type: 'LineString', coordinates }, stream);
+    if (best) candidates.push({ latitude, degree, best, distance });
   }
-  for (let [k, n, u, v] of candidates.sort((a, b) => a[4] - b[4])) {
-    let key = k + ':' + n;
-    if (
-      covered(u - 22, v - 9, 44, 18) ||
-      seen.has(key) ||
-      edgeBoxes.some(([i, j]) => Math.abs(i - u) < 46 && Math.abs(j - v) < 17) ||
-      cityLabels.some(([i, j, l]) => u > i - 21 && u < i + l + 21 && Math.abs(j + 7 - v) < 16)
-    )
-      continue;
-    let t = Math.abs(n) + '°' + (!n ? '' : k ? (n > 0 ? 'N' : 'S') : n > 0 ? 'E' : 'W');
+  for (const { latitude, degree, best: [u, v] } of candidates.sort((a, b) => a.distance - b.distance)) {
+    if (edgeBoxes.some(([i, j]) => Math.abs(i - u) < 46 && Math.abs(j - v) < 17)) continue;
+    const t = Math.abs(degree) + '°' + (!degree ? '' : latitude ? (degree > 0 ? 'N' : 'S') : degree > 0 ? 'E' : 'W');
     bg.strokeText(t, u, v + 3);
     bg.fillText(t, u, v + 3);
     edgeBoxes.push([u, v]);
-    seen.add(key);
   }
 }
 function syncViews() {
@@ -981,7 +1019,8 @@ function basemap(x, y, preview) {
     gridStep = [30, 15, 10, 5, 2, 1, 0.5].find((n) => n * r * D <= 106) || 0.5;
     if (!grids.has(gridStep))
       grids.set(gridStep, d3.geoGraticule().step([gridStep, gridStep]).precision(2)());
-    paint(grids.get(gridStep), null, palette[9], 0.55);
+    const grid = grids.get(gridStep);
+    paint(grid, null, palette[9], 0.55);
     bg.setLineDash(s.theme === 'Light Gray' ? [] : [3, 2]);
     if (s.labels !== 2 && r >= 760 && s.z >= 1.65) layer(layers.states, Infinity, palette[5], 1.05);
     bg.setLineDash([]);
@@ -1002,6 +1041,7 @@ function basemap(x, y, preview) {
         i++
       ) {
         let p = cities[i];
+        if (p[3] === 'Antarctica') continue;
         if (globe && d3.geoDistance(p, s.center) > Math.min(1.4, angle)) continue;
         let [u, v] = projection(p);
         if (v < extent[0][1] || v > extent[1][1] || u < 2 || u > w - 2 || v < 12 || v > h - 30)
@@ -1027,7 +1067,7 @@ function basemap(x, y, preview) {
     bg.strokeStyle = palette[10];
     bg.fillStyle = palette[11];
     edgeBoxes = [];
-    if (s.degrees) edgeLabels();
+    if (s.degrees) edgeLabels(grid);
     if (!s.labels) regionNames();
     waterAndZones();
   }
@@ -1094,8 +1134,8 @@ function regionNames() {
   bg.restore();
 }
 
-let pinnedCities = new Map();
-function citiesOnTop() {
+const pinnedCities = new Set();
+function citiesOnTop(matchedColor) {
   ctx.save();
   ctx.font = palette[13];
   ctx.textAlign = 'center';
@@ -1103,16 +1143,18 @@ function citiesOnTop() {
   ctx.lineWidth = 3;
   ctx.strokeStyle = palette[10];
   ctx.fillStyle = palette[12];
+  const active = activeCityPreview();
   for (let [left, top, width, p, u, v] of cityLabels) {
-    if (p === previewCity) continue;
-    ctx.fillStyle = pinnedCities.get(p) || palette[12];
-    ctx.beginPath();
-    ctx.arc(u, v, 1.8, 0, 7);
-    ctx.fill();
+    const matched = pinnedCities.has(p);
+    if (p === active || (matched && !matchedColor)) continue;
+    ctx.fillStyle = matched ? matchedColor : palette[12];
+    if (!matched) {
+      ctx.beginPath();
+      ctx.arc(u, v, 1.8, 0, 7);
+      ctx.fill();
+    }
     ctx.strokeText(p[2], u, top + 11);
-    ctx.fillStyle = pinnedCities.get(p) || palette[12];
     ctx.fillText(p[2], u, top + 11);
-    ctx.fillStyle = palette[12];
   }
   ctx.restore();
 }
@@ -1120,15 +1162,18 @@ function citiesOnTop() {
 function draw(exporting = false) {
   frame = 0;
   if (w < 24 || h < 60 || !canvas.width || !canvas.height) return;
+  $('minus').disabled = s.z <= minZoom;
+  $('plus').disabled = s.z >= maxZoom;
   const preview = exporting !== true && !!(zoomTimer || (drag?.moved && !drag.key));
   marks = [];
+  ringMarks = [];
+  highlightMarkers = [];
   paths = [];
   // A changing city count resizes the inspector. Keep the label obstacles from
   // pointer-down until release so moving a center or radius can reuse the map.
   const draggingHandle = drag?.moved && drag.key;
   if (!draggingHandle || exporting === true) updateObstacles();
   ctx.clearRect(0, 0, w, h);
-  r = Math.min((w - mapLeft) * 0.46, h * 0.438) * s.z;
   let x = (w + mapLeft) / 2,
     y = h * 0.476;
   setView(x, y);
@@ -1143,25 +1188,23 @@ function draw(exporting = false) {
   }
   basemap(x, y, preview);
   const band = drawSearchBand();
+  const rings = [];
   function line(coords, c) {
     let obj = { type: 'LineString', coordinates: coords };
     paint(obj, null, c, 2.6);
     paths.push(coords);
   }
-  if (!s.mode || s.view !== 'Line')
-    (s.mode ? [lengthM()] : s.r).forEach((m, i) =>
-      line(
-        Array.from({ length: 361 }, (_, j) => dest(s.a, m, j * D)),
-        s.mode ? s.measureColor : s.inks[i],
-      ),
-    );
-  if (!s.mode && s.c)
-    s.r2.forEach((m, i) =>
-      line(
-        Array.from({ length: 361 }, (_, j) => dest(s.c, m, j * D)),
-        s.inks[3 + i],
-      ),
-    );
+  function ring(center, m, color, key, angle) {
+    const coords = Array.from({ length: 361 }, (_, j) => dest(center, m, j * D));
+    line(coords, color);
+    if (key) rings.push({ center, m, color, key, angle, coords });
+  }
+  if (s.mode) {
+    if (s.view !== 'Line') ring(s.a, lengthM(), s.measureColor);
+  } else {
+    s.r.forEach((m, i) => ring(s.a, m, s.inks[i], 'ring0' + i, 1.15));
+    if (s.c) s.r2.forEach((m, i) => ring(s.c, m, s.inks[3 + i], 'ring1' + i, -1.15));
+  }
   if (s.mode && s.view !== 'Ring') {
     let m = lengthM(),
       t = bearing(s.a, s.b);
@@ -1174,86 +1217,126 @@ function draw(exporting = false) {
   getCrossings();
   let used = [],
     labels = [];
-  let anchors = (
-    s.mode
-      ? [s.a, s.b]
-      : [
-          s.a,
-          ...s.r.map((m) => dest(s.a, m, 1.15)),
-          ...(s.c ? [s.c, ...s.r2.map((m) => dest(s.c, m, -1.15))] : []),
-        ]
-  )
+  let anchors = (s.mode ? [s.a, s.b] : [s.a, ...(s.c ? [s.c] : [])])
     .filter((p) => !globe || d3.geoDistance(p, s.center) < 1.57)
     .map(projectMarker);
+  const highlightPins = [];
+  const liveDragMatches = exporting !== true && !preview && band && $('halos').checked
+    ? denseDragMatches(band) : null;
+  let highlights = [];
   if (!preview && band && $('halos').checked) {
-    nearby(band);
-    for (let { city } of visibleHighlights()) anchors.push(projection(city));
+    if (liveDragMatches) highlights = liveDragMatches;
+    else {
+      nearby(band);
+      highlights = visibleHighlights();
+    }
+    const highlighted = new Set(highlights.map(({ city }) => city));
+    if (activeCityPreview() && onMap(activeCityPreview())) highlighted.add(activeCityPreview());
+    for (const city of highlighted) highlightPins.push(projection(city));
   }
-  function label(p, name, c, large) {
-    if (globe && d3.geoDistance(p, s.center) > 1.57) return;
-    let [xx, yy] = projectMarker(p);
-    if (yy < extent[0][1] || yy > extent[1][1]) return;
-    ctx.font = large ? '600 14px "Segoe UI", system-ui, sans-serif' : palette[13];
-    let width = ctx.measureText(name).width + 16,
-      left = clamp(xx - width / 2, 0, w - width),
-      top = yy - 37;
-    let occupied = ([l, t]) =>
-      intersections.some(({ x, y }) => x > l - 7 && x < l + width + 7 && y > t - 7 && y < t + 31) ||
-      anchors.some(([u, v]) => l < u + 8 && l + width > u - 8 && t < v + 8 && t + 24 > v - 8) ||
-      edgeBoxes.some(([u, v]) => l < u + 21 && l + width > u - 21 && Math.abs(t + 12 - v) < 21) ||
-      used.some(([i, j, k]) => l < i + k + 3 && l + width > i - 3 && Math.abs(t - j) < 26) ||
-      cityLabels.some(([i, j, k]) => l < i + k && l + width > i && t < j + 17 && t + 24 > j);
-    if (xx < 0 || xx > w || yy < 0 || yy > h) return;
-    if (
-      (p === s.a || p === s.b) &&
-      cityLabels.some((b) => b[3][2] === p[2] && Math.hypot(b[4] - xx, b[5] - yy) < 12)
-    ) {
-      ctx.beginPath();
-      ctx.arc(xx, yy, 6, 0, 7);
-      ctx.fillStyle = c;
-      ctx.fill();
-      return;
+  const labelFont = '600 14px "Segoe UI", system-ui, sans-serif';
+  function labelWidth(name) {
+    ctx.font = labelFont;
+    return ctx.measureText(name).width + 16;
+  }
+  const overlapsLabel = (l, t, width) =>
+    used.some(([x, y, w]) => l < x + w + 3 && l + width > x - 3 && Math.abs(t - y) < 26);
+  function clearBox(l, t, width) {
+    return l >= 1 && l + width <= w - 1 && t >= 1 && t + 24 <= h - 1 &&
+      !covered(l, t, width, 24) && !overlapsLabel(l, t, width) &&
+      !highlightPins.some(([x, y]) => l < x + 12 && l + width > x - 12 && t < y + 12 && t + 24 > y - 12);
+  }
+  function clearLabelLeader(x, y, u, v) {
+    const dx = u - x, dy = v - y, lengthSquared = dx * dx + dy * dy;
+    const passesNear = (a, b, radius) => {
+      const t = clamp(((a - x) * dx + (b - y) * dy) / lengthSquared, 0, 1);
+      return Math.hypot(x + t * dx - a, y + t * dy - b) < radius;
+    };
+    return !highlightPins.some(([a, b]) => passesNear(a, b, 12));
+  }
+  function labelBox(x, y, width) {
+    const left = x - width / 2;
+    const candidate = (dx, dy) => [clamp(left + dx, 1, w - width - 1), y + dy];
+    const free = ([l, t]) => clearBox(l, t, width) &&
+      !anchors.some(([u, v]) => l < u + 7 && l + width > u - 7 && t < v + 7 && t + 24 > v - 7) &&
+      !(l < x + 6 && l + width > x - 6 && t < y + 6 && t + 24 > y - 6);
+    for (const dy of [-37, 12, -42, 17]) {
+      for (const dx of [0, -12, 12, -24, 24]) {
+        const box = candidate(dx, dy);
+        if (free(box)) return box;
+      }
     }
-    let options = [];
-    for (let dy of [-37, 12, -65, 40, -93, 68])
-      for (let dx of [0, width * 0.58, -width * 0.58])
-        options.push([clamp(left + dx, 1, w - width - 1), yy + dy]);
-    let found = options.find(
-      (q) => q[1] > 1 && q[1] < h - 71 && !covered(q[0], q[1], width, 24) && !occupied(q),
-    );
-    if (!found) {
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      ctx.arc(xx, yy, 5, 0, 7);
-      ctx.fill();
-      return;
+    // Use open space beside a menu edge even when the preset offsets all miss it.
+    const blocked = [...obstacles,
+      ...highlightPins.map(([u, v]) => [u - 12, v - 12, 24, 24]),
+      ...used.map(([l, t, w]) => [l - 3, t - 2, w + 6, 28])];
+    const cols = [candidate(0, 0)[0]], rows = [clamp(y - 37, 1, h - 25), clamp(y + 12, 1, h - 25)];
+    for (const [l, t, w, h] of blocked) {
+      if (l > x + width + 28 || l + w < x - width - 28 || t > y + 55 || t + h < y - 55) continue;
+      cols.push(l - width - 1, l + w + 1);
+      rows.push(t - 25, t + h + 1);
     }
-    if (found) {
-      [left, top] = found;
-      if (Math.abs(left + width / 2 - xx) > 12 || Math.abs(top + 12 - yy) > 30) {
+    let nearbyBox, best = Infinity;
+    for (const l of cols) {
+      for (const t of rows) {
+        const shift = Math.hypot(l - left, Math.min(Math.abs(t - (y - 37)), Math.abs(t - (y + 12))));
+        if (shift < best && shift <= Math.max(28, width / 2) && free([l, t])) {
+          best = shift;
+          nearbyBox = [l, t];
+        }
+      }
+    }
+    if (nearbyBox) return nearbyBox;
+    // Only a map annotation can justify putting this label farther away on a leader.
+    if (!overlapsLabel(...candidate(0, -37), width)) return;
+    for (const dy of [-63, 39, -90, 66]) {
+      for (const dx of [0, -width / 2, width / 2]) {
+        const box = candidate(dx, dy), [l, t] = box;
+        if (free(box) && clearLabelLeader(x, y, clamp(x, l, l + width), clamp(y, t, t + 24)))
+          return [...box, true];
+      }
+    }
+  }
+  function labelDot(x, y, color, radius = 6) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 7);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  function drawLabel(name, color, width, [left, top, leader], anchor) {
+    if (anchor) {
+      const [xx, yy] = anchor;
+      if (leader) {
         ctx.beginPath();
         ctx.moveTo(xx, yy);
-        ctx.lineTo(left + width / 2, top + 12);
-        ctx.strokeStyle = c;
+        ctx.lineTo(clamp(xx, left, left + width), clamp(yy, top, top + 24));
+        ctx.strokeStyle = color;
         ctx.lineWidth = 0.8;
         ctx.stroke();
       }
+      labelDot(xx, yy, color);
     }
     used.push([left, top, width]);
-    ctx.beginPath();
-    ctx.arc(xx, yy, large ? 6 : 2, 0, 7);
-    ctx.fillStyle = c;
-    ctx.fill();
     labels.push(() => {
-      ctx.fillStyle = d3.lab(c).l < 50 ? '#fffdf4' : '#061922';
+      ctx.fillStyle = d3.lab(color).l < 50 ? '#fffdf4' : '#061922';
       ctx.beginPath();
       ctx.roundRect(left, top, width, 24, 6);
       ctx.fill();
-      ctx.fillStyle = c;
-      ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = color;
+      ctx.font = labelFont;
       ctx.textAlign = 'center';
       ctx.fillText(name, left + width / 2, top + 16);
     });
+  }
+  function label(p, name, color) {
+    if (globe && d3.geoDistance(p, s.center) > 1.57) return;
+    const [xx, yy] = projectMarker(p);
+    if (yy < extent[0][1] || yy > extent[1][1]) return;
+    if (xx < 0 || xx > w || yy < 0 || yy > h) return;
+    if (covered(xx, yy)) return labelDot(xx, yy, color, 5);
+    const width = labelWidth(name), box = labelBox(xx, yy, width);
+    if (!box) return labelDot(xx, yy, color, 5);
+    drawLabel(name, color, width, box, [xx, yy]);
     return true;
   }
   for (let key of s.mode ? ['a', 'b'] : s.c ? ['a', 'c'] : ['a']) {
@@ -1268,22 +1351,51 @@ function draw(exporting = false) {
             : 'B · ' + p[2]
         : p[2],
       s.mode ? s.measureColor : s.inks[key === 'a' ? 0 : 3],
-      true,
     );
     if (!globe || d3.geoDistance(p, s.center) < 1.57) {
       const coordsShown = shown && s.zones && !(key === 'b' && s.locked) && !!coordinates(p[2]);
       marks.push([key, ...projectMarker(p), coordsShown]);
     }
   }
-  if (!s.mode) s.r.forEach((m, i) => label(dest(s.a, m, 1.15), fmt(m), s.inks[i], true));
-  if (!s.mode && s.c)
-    s.r2.forEach((m, i) => label(dest(s.c, m, -1.15), fmt(m), s.inks[3 + i], true));
-  if (!preview) drawHalos(used, anchors);
-  citiesOnTop();
+  for (const { center, m, color, key, angle, coords } of rings.sort((a, b) => a.m - b.m)) {
+    const name = fmt(m), width = labelWidth(name);
+    const direction = drag?.key === key && drag.moved && drag.ringPoint?.[2]
+      ? bearing(center, drag.ringPoint[2]) : angle;
+    let visibleAnchor;
+    function placeOnRing(p) {
+      if (globe && d3.geoDistance(p, s.center) > Math.PI / 2) return false;
+      const [x, y] = projection(p);
+      if (!Number.isFinite(x + y) || x < 0 || x > w || y < 0 || y > h || covered(x, y) ||
+          used.some(([l, t, w]) => x > l - 6 && x < l + w + 6 && y > t - 6 && y < t + 30)) return false;
+      visibleAnchor ??= [x, y];
+      const box = labelBox(x, y, width);
+      if (!box) return false;
+      drawLabel(name, color, width, box, [x, y]);
+      ringMarks.push([key, x, y]);
+      anchors.push([x, y]);
+      return true;
+    }
+    if (placeOnRing(dest(center, m, direction))) continue;
+    // Walk both ways from the preferred bearing. Reuse the rendered ring samples.
+    const start = ((Math.round(direction / D) % 360) + 360) % 360;
+    let placed = false;
+    for (let offset = 0; offset <= 180 && !placed; offset++) {
+      placed = placeOnRing(coords[(start + offset) % 360]) ||
+        (offset > 0 && offset < 180 && placeOnRing(coords[(start - offset + 360) % 360]));
+    }
+    if (!placed && visibleAnchor) {
+      labelDot(...visibleAnchor, color);
+      ringMarks.push([key, ...visibleAnchor]);
+      anchors.push(visibleAnchor);
+    }
+  }
+  const ringStrokes = !preview && !liveDragMatches && (highlights.length || activeCityPreview()) ? projectedRingStrokes() : [];
+  if (!preview) drawMatchedCities(used, anchors, highlights, ringStrokes, band, !!liveDragMatches);
+  citiesOnTop(liveDragMatches ? band.color : undefined);
   labels.forEach((render) => render());
   showCrossings();
   if (!preview) {
-    drawCityPreview(used);
+    if (!liveDragMatches) drawCityPreview(used, ringStrokes, band);
     refreshTools();
   }
 }
@@ -1335,14 +1447,55 @@ let activeSearch;
 document.addEventListener('pointerdown', (event) => {
   if (activeSearch && !activeSearch.field.contains(event.target)) activeSearch.close();
 });
+window.addEventListener('resize', () => activeSearch?.fit());
+window.addEventListener('scroll', (event) => {
+  if (!activeSearch?.field.isConnected || !event.target.contains?.(activeSearch.field) ||
+      !activeSearch.list.classList.contains('floating')) return;
+  activeSearch.fit(false);
+  queue();
+}, true);
 function search(k) {
   const input = $(k), list = $(k + 'list'), field = input.closest('.field');
-  let items = [];
+  let items = [], fourRows = 0;
+  function fit(measure = true) {
+    const first = list.firstElementChild;
+    if (!first) return;
+    const floating = !mobileLayout.matches;
+    const anchor = input.parentElement.getBoundingClientRect();
+    const panel = input.closest('.menuScroll');
+    const scrollTop = list.scrollTop;
+    if (measure) {
+      list.classList.toggle('floating', floating);
+      list.style.maxHeight = '';
+      list.style.width = floating ? Math.min(innerWidth - 16, anchor.width + (s.mode ? 112 : 0)) + 'px' : '';
+      if (!floating) {
+        list.style.left = '';
+        list.style.top = '';
+        list.style.visibility = '';
+      }
+      const last = list.children[Math.min(3, list.childElementCount - 1)];
+      fourRows = last.getBoundingClientRect().bottom - first.getBoundingClientRect().top;
+    }
+    const menu = panel.getBoundingClientRect();
+    const height = Math.max(fourRows, menu.bottom - anchor.bottom);
+    if (floating) {
+      const width = parseFloat(list.style.width);
+      list.style.left = clamp(anchor.left, 8, innerWidth - width - 8) + 'px';
+      list.style.visibility = anchor.bottom <= menu.top || anchor.top >= menu.bottom ? 'hidden' : '';
+      const below = innerHeight - anchor.bottom - 8, above = anchor.top - 8;
+      const openUp = below < fourRows && above > below;
+      const limit = Math.max(0, Math.min(height, openUp ? above : below));
+      list.style.top = (openUp ? anchor.top - limit : anchor.bottom) + 'px';
+      list.style.maxHeight = limit + 'px';
+    } else list.style.maxHeight = height + 'px';
+    if (measure) list.scrollTop = scrollTop;
+  }
   function close() {
+    if (activeSearch?.field === field) activeSearch = null;
+    if (list.childElementCount) queue();
     list.replaceChildren();
     items = [];
     input.value = s[k][2];
-    if (activeSearch?.field === field) activeSearch = null;
   }
   function pick(i, keyboard) {
     if (!items[i]) return;
@@ -1358,7 +1511,8 @@ function search(k) {
     hint();
   };
   input.oninput = () => {
-    activeSearch = { field, close };
+    activeSearch = { field, list, close, fit };
+    queue();
     const q = norm(input.value);
     if (!q) {
       list.replaceChildren();
@@ -1368,12 +1522,14 @@ function search(k) {
     const pair = coordinates(input.value);
     items = pair ? [pair] : matches(q);
     list.innerHTML = items.map((p) =>
-      '<button>' + (p[5] ? '✈ ' : '') + esc(p[2]) +
+      '<button>' + (p[5] ? '✈ ' : '') + esc(placeSearchLabel(p, q)) +
       (p[3] && !p[5] ? ', ' + esc(p[3]) : '') + '</button>',
-    ).join('') || '<p>Try a city, airport code or latitude, longitude.</p>';
+    ).join('') || '<p class="searchEmpty">Try a city, airport code or latitude, longitude.</p>';
     [...list.children].forEach((b, i) => (b.onclick = (e) => pick(i, !e.detail)));
+    list.toggleAttribute('data-overflow', items.length > 4);
     list.scrollTop = 0;
-    revealSearch(input);
+    fit();
+    if (mobileLayout.matches) revealSearch(input);
   };
   list.onpointerdown = (e) => {
     if (e.target.closest('button')) e.preventDefault();
@@ -1396,7 +1552,7 @@ function search(k) {
     }
   };
   field.addEventListener('focusout', (e) => {
-    if (!field.contains(e.relatedTarget)) close();
+    if (activeSearch?.field === field && !field.contains(e.relatedTarget)) close();
   });
 }
 function revealSearch(input) {

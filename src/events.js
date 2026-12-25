@@ -38,16 +38,11 @@ function nearestHandle(x, y, touch) {
   }
   for (const mark of marks) consider(...mark);
   if (!touch) best = Math.min(best, 13);
-  if (!s.mode) {
-    for (const k of s.c ? [0, 1] : [0])
-      for (const [i, m] of (k ? s.r2 : s.r).entries()) {
-        const q = dest(k ? s.c : s.a, m, k ? -1.15 : 1.15);
-        if (onMap(q)) consider('ring' + k + i, ...projection(q));
-      }
-  }
+  for (const mark of ringMarks) consider(...mark);
   return key;
 }
 function hidePlacement() {
+  if (!$('placement').hidden) queue();
   $('placement').hidden = true;
 }
 document.addEventListener('pointerdown', (e) => {
@@ -66,6 +61,7 @@ function confirmPlacement(p) {
   $('placePoint').textContent = 'Set ' +
     (s.mode ? target.toUpperCase() : target === 'c' ? 'center 2' : 'center 1');
   $('placement').hidden = false;
+  queue();
   $('placePoint').onclick = () => setMapPoint(p);
   $('cancelPoint').onclick = hidePlacement;
 }
@@ -88,13 +84,14 @@ canvas.onpointerdown = (e) => {
   }
   let key = nearestHandle(x, y, touch);
   if (!p && !s[key]) key = null;
+  const city = highlightedCityAt(x, y, touch);
   if (!p && !key && globe) return;
-  if (p && !touch && hoverCross(x, y)) return;
+  if (p && !touch && !city && hoverCross(x, y)) return;
   if (!touch) canvas.setPointerCapture(e.pointerId);
-  if (p && !key && s.mode && s.locked &&
+  if (p && !key && !city && s.mode && s.locked &&
       paths.some((line) => line.some((q) => d3.geoDistance(p, q) * r < 15)))
     key = 'move';
-  drag = { x, y, p: p || s[key], key, center: s.center, a: s.a, b: s.b, id: e.pointerId };
+  drag = { x, y, p: p || s[key], key, city, center: s.center, a: s.a, b: s.b, id: e.pointerId };
   if (key?.startsWith('ring')) drag.ringPoint = [x, y, p];
 };
 function resizeRingAt(gesture, x, y, p) {
@@ -212,21 +209,25 @@ canvas.onpointermove = (e) => {
     touches.set(e.pointerId, [x, y]);
     if (pinch) {
       const pair = touchPair();
-      s.z = clamp(pinch.z * pair.span / pinch.span, 0.6, 16);
+      if (!setZoom(pinch.z * pair.span / pinch.span)) return;
       zoomAnchor = { ...pair, p: pinch.p };
       queue();
       return;
     }
   }
   if (!drag) {
-    if (e.pointerType !== 'touch' && !hoverCross(x, y) && !hoverEndpoint(x, y))
-      $('coords').hidden = true;
+    if (e.pointerType !== 'touch') {
+      const city = highlightedCityAt(x, y);
+      previewMapCity(city);
+      if (city || (!hoverCross(x, y) && !hoverEndpoint(x, y))) $('coords').hidden = true;
+    }
     return;
   }
   if (drag.id !== e.pointerId) return;
   const dx = x - drag.x, dy = y - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 8 : 4)) return;
   drag.moved = true;
+  previewMapCity(null);
   $('coords').hidden = true;
   if (!drag.key) {
     s.center = [
@@ -263,6 +264,10 @@ function finishPointer(e, cancel) {
   if (!cancel && moved && key) movePointAt(gesture, ...pos(e));
   if (!cancel && !moved) {
     const [x, y, p] = pos(e);
+    if (gesture.city && revealCityRow(gesture.city)) {
+      previewMapCity(null);
+      return;
+    }
     if (touch && hoverCross(x, y, 20)) return;
     if (touch && key) hoverEndpoint(x, y, 26);
     if (!key && p) {
@@ -273,13 +278,18 @@ function finishPointer(e, cancel) {
 }
 canvas.onpointerup = (e) => finishPointer(e, false);
 canvas.onpointercancel = canvas.onlostpointercapture = (e) => finishPointer(e, true);
-function zoom(k) {
+function setZoom(level) {
+  const next = clamp(level, minZoom, maxZoom);
+  if (next === s.z) return false;
+  previewMapCity(null);
   hidePlacement();
-  s.z = clamp(s.z * k, 0.6, 16);
+  s.z = next;
   queue();
+  return true;
 }
 canvas.onwheel = (e) => {
   e.preventDefault();
+  if (!setZoom(s.z * Math.exp(-e.deltaY * 0.0015))) return;
   const [x, y, p] = pos(e);
   zoomAnchor = { x, y, p };
   clearTimeout(zoomTimer);
@@ -287,10 +297,9 @@ canvas.onwheel = (e) => {
     zoomTimer = null;
     queue();
   }, 140);
-  zoom(Math.exp(-e.deltaY * 0.0015));
 };
-$('plus').onclick = () => zoom(1.35);
-$('minus').onclick = () => zoom(1 / 1.35);
+$('plus').onclick = () => setZoom(s.z * 1.35);
+$('minus').onclick = () => setZoom(s.z / 1.35);
 $('home').onclick = focusMap;
 $('rings').onclick = () => {
   s.mode = 0;
@@ -319,7 +328,7 @@ $('feedback').onclick = () => {
 };
 $('about').onclick = () => {
   $('info').innerHTML =
-    '<h2>About Quill</h2><div class="aboutBody"><p>Distances follow the shortest path on a sphere with a mean Earth radius of 6,371.0088 km. Actual flights may follow longer routes.</p><h3>Place search</h3><p>Airport data is an offline snapshot, not a live schedule. Search 7,342 places and 4,332 airports marked for scheduled service by OurAirports (ourairports.com/data). Use an airport name, IATA, ICAO or local code or enter latitude, longitude. At opposite points more than one shortest path exists.</p><h3>Map and distances</h3><p>1 nautical mile = 1.852 km ≈ 1.151 miles. Geography, water, administrative boundaries and places from Natural Earth.</p><h3>Population sources</h3><p>City populations use <a href="https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/cities/totals/sub-est2025.csv">U.S. Census Bureau 2025 place estimates</a> and <a href="https://unstats.un.org/unsd/demographic-social/products/dyb/dyb_2024/">UN Demographic Yearbook 2024, table 8</a> city proper figures. Years and municipal boundaries vary. Additional locality estimates come from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), matched using <a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a> identifiers, alternate names and coordinates. GeoNames describes populated localities, which may differ from municipal boundaries. Dates vary by place. Additional figures cover <a href="https://www.london.gov.uk/sites/default/files/2026-01/Housing%20in%20London%202025%20report%20%28002%29.pdf#page=9">Greater London</a> and <a href="https://nip.tuik.gov.tr/Export/ExportPdf?name=CinsiyeteGoreNufus&amp;value=%C4%B0STANBUL">Istanbul province</a>. These two figures cover the entire named region. The nearby cities list ranks all available population figures from largest to smallest, regardless of source, before applying the Top 5, 10 or 25 limit. Ties and places without figures are ordered by distance to the ring. Choose All to see every match within the current filters. Rendering by D3 and TopoJSON.</p><h3>Time zones</h3><p>Approximate zones from <a href="https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f">Timezone Boundary Builder 2026f</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <button id="zoneFile">Download simplified data</button> under <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>. Clock offsets use browser time rules.</p><details><summary>Software licenses and copyright notices</summary></details></div>';
+    '<h2>About Quill</h2><div class="aboutBody"><p>Distances follow the shortest path on a sphere with a mean Earth radius of 6,371.0088 km. Actual flights may follow longer routes.</p><h3>Place search</h3><p>Airport data is an offline snapshot, not a live schedule. Search 7,342 places and 4,332 airports marked for scheduled service by OurAirports (ourairports.com/data). ' + placeCatalogHelp + ' Use an airport name, IATA, ICAO or local code or enter latitude, longitude. At opposite points more than one shortest path exists.</p><h3>Map and distances</h3><p>1 nautical mile = 1.852 km ≈ 1.151 miles. Geography, water, administrative boundaries and places from Natural Earth.</p><h3>Population sources</h3><p>City populations use <a href="https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/cities/totals/sub-est2025.csv">U.S. Census Bureau 2025 place estimates</a> and <a href="https://unstats.un.org/unsd/demographic-social/products/dyb/dyb_2024/">UN Demographic Yearbook 2024, table 8</a> city proper figures. Years and municipal boundaries vary. Additional locality estimates come from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), matched using <a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a> identifiers, alternate names and coordinates. GeoNames describes populated localities, which may differ from municipal boundaries. Dates vary by place. Additional figures cover <a href="https://www.london.gov.uk/sites/default/files/2026-01/Housing%20in%20London%202025%20report%20%28002%29.pdf#page=9">Greater London</a> and <a href="https://nip.tuik.gov.tr/Export/ExportPdf?name=CinsiyeteGoreNufus&amp;value=%C4%B0STANBUL">Istanbul province</a>. These two figures cover the entire named region. By default, the nearby cities list ranks all available population figures from largest to smallest, regardless of source. Ties and places without figures are ordered by distance to the ring. Closest to ring ranks matches by how far they are from the boundary, inside or outside. The Top 5, 10 or 25 limit applies after sorting. Choose All to see worldwide matches, or In view to list only matches visible on the map. Rendering by D3 and TopoJSON.</p><h3>Time zones</h3><p>Approximate zones from <a href="https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f">Timezone Boundary Builder 2026f</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. <button id="zoneFile">Download simplified data</button> under <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>. Clock offsets use browser time rules.</p><details><summary>Software licenses and copyright notices</summary></details></div>';
   const licenses = $('info').querySelector('details');
   const split = credits.indexOf('MIT License for');
   for (let [title, body] of [

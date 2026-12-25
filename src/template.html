@@ -121,8 +121,8 @@
           <div id="durationRow"><output id="duration"></output><span>Flight time</span></div>
           <div id="clockChange" hidden>
             <div id="math">
-              <div><span>Time zone change</span><b id="delta"></b></div>
-              <div><span>= Local clock change</span><b id="total"></b></div>
+              <div><b id="delta"></b><span>Time zone change</span></div>
+              <div><b id="total"></b><span>= Local clock change</span></div>
             </div>
             <label class="schedule"
               ><input id="scheduled" type="checkbox" /> Set departure at A</label
@@ -153,25 +153,32 @@
         <div class="menuScroll">
           <select class="wide" id="sourceRing" aria-label="Choose a ring"></select>
           <div class="row">
-            <label for="tolerance">Within</label><strong id="tolUnit">50 mi</strong
-            ><select class="push" id="count" aria-label="Results">
-              <option value="5">Top 5</option>
-              <option value="10">Top 10</option>
-              <option value="25">Top 25</option>
-              <option value="7342">All</option>
-            </select>
+            <label for="tolerance">Within</label><strong id="tolUnit">50 mi</strong>
           </div>
           <input type="range" id="tolerance" min="1" max="100" step="1" value="50" />
           <div class="speedScale">
             <span id="bandMin">1 mi</span><span id="bandMax">100 mi</span>
           </div>
-          <label class="check"
+          <div class="row">
+            <select id="count" aria-label="Results">
+              <option value="5">Top 5</option>
+              <option value="10">Top 10</option>
+              <option value="25">Top 25</option>
+              <option value="7342">All</option>
+              <option value="0">In view</option>
+            </select>
+            <select class="push" id="nearSort" aria-label="Sort matches">
+              <option value="population">Largest population</option>
+              <option value="distance">Closest to ring</option>
+            </select>
+          </div>
+          <label class="check" id="nearScope"
             ><input type="checkbox" id="global" /> Include cities outside the map view</label
           >
           <label class="check"
             ><input type="checkbox" id="halos" checked /> Highlight listed cities on map</label
           >
-          <p id="nearStatus" role="status"></p>
+          <p id="nearStatus" role="status" tabindex="0"></p>
           <ol id="places"></ol>
         </div>
       </details>

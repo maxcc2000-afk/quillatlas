@@ -1,3 +1,7 @@
+function cityPopulation(city) {
+  return city[6] || city[9]?.[0] || 0;
+}
+
 function createCityIndex(cities, R, dist) {
   const D = Math.PI / 180,
     max = Math.PI * R;
@@ -28,10 +32,9 @@ function createCityIndex(cities, R, dist) {
         delta = dist(city, p) - m;
       if (Math.abs(delta) <= tol) hits.push({ city, delta });
     }
-    const population = (city) => city[6] || city[9]?.[0] || 0;
     bandCandidates = hits.sort(
       (a, b) =>
-        population(b.city) - population(a.city) ||
+        cityPopulation(b.city) - cityPopulation(a.city) ||
         Math.abs(a.delta) - Math.abs(b.delta) ||
         a.city[2].localeCompare(b.city[2]),
     );

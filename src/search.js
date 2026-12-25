@@ -36,4 +36,11 @@ function createPlaceSearch(cities, airports) {
       ...otherCities.slice(0, 3), ...otherPorts, ...otherCities.slice(3)].slice(0, 16);
   };
 }
-if (typeof module !== 'undefined') module.exports = { norm, createPlaceSearch };
+function placeSearchLabel(place, query) {
+  if (!place[5]) return place[2];
+  const code = place[5].find((code) => code === query) || place[5].find((code) => code.startsWith(query));
+  if (!code) return place[2];
+  return code.toUpperCase() + place[2].slice(place[2].indexOf(' · '));
+}
+
+if (typeof module !== 'undefined') module.exports = { norm, createPlaceSearch, placeSearchLabel };

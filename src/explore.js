@@ -9,14 +9,18 @@ function updateObstacles() {
   mapLeft = 0;
 
   let mapRect = canvas.getBoundingClientRect();
-  for (let el of document.querySelectorAll('main > .stack, #mapTools')) {
+  for (const el of document.querySelectorAll(
+    'main > .stack, #mapTools, #mapDock .edgeTab, #leaveFull, #mobilePanels, ' +
+    '#popup:not([hidden]), #placement:not([hidden]), #actions:not([hidden]), .results:not(:empty)',
+  )) {
+    if (el.classList.contains('results') && getComputedStyle(el).position === 'static') continue;
     let b = el.getBoundingClientRect();
     if (!b.width || !b.height) continue;
     const x = b.left - mapRect.left, y = b.top - mapRect.top;
-    if (y >= h || y + b.height <= 0) continue;
+    if (x >= w || x + b.width <= 0 || y >= h || y + b.height <= 0) continue;
     obstacles.push([x, y, b.width, b.height]);
     // Compact side drawers leave their regular view centered in the open area.
-    if (innerWidth < 1000 && el.id !== 'mapTools' && Math.abs(x) < 3 && b.width < w * 0.7)
+    if (innerWidth < 1000 && el.classList.contains('stack') && Math.abs(x) < 3 && b.width < w * 0.7)
       mapLeft = Math.max(mapLeft, b.width);
   }
 }
@@ -195,7 +199,35 @@ function flight() {
 let previewCity = null,
   previewRow = null,
   listPointer = null,
-  previewFrame = 0;
+  previewFrame = 0,
+  mapPreviewCity = null,
+  highlightMarkers = [];
+const activeCityPreview = () => mapPreviewCity || previewCity;
+function previewMapCity(city) {
+  if (mapPreviewCity === city) return;
+  mapPreviewCity = city;
+  canvas.classList.toggle('overMatch', !!city);
+  queue();
+}
+function highlightedCityAt(x, y, touch = false) {
+  if (!$('near').open || !$('halos').checked) return null;
+  let best = touch ? 16 : 10, found = null;
+  for (const [city, u, v, radius] of highlightMarkers) {
+    const gap = Math.hypot(x - u, y - v);
+    if (gap < best && gap <= radius + (touch ? 13 : 5)) [best, found] = [gap, city];
+  }
+  return found;
+}
+function revealCityRow(city) {
+  const row = displayRows.get(city)?.li;
+  if (!row) return false;
+  const list = $('places'), bounds = list.getBoundingClientRect(), item = row.getBoundingClientRect();
+  if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+  else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+  row.focus({ preventScroll: true });
+  return true;
+}
+canvas.addEventListener('pointerleave', () => previewMapCity(null));
 function syncCityPreview() {
   previewFrame = 0;
   const el = listPointer ? document.elementFromPoint(...listPointer) : document.activeElement;
@@ -203,8 +235,7 @@ function syncCityPreview() {
   if (
     !$('near').open ||
     $('tour').open ||
-    $('modal').open ||
-    (!listPointer && !el?.matches(':focus-visible'))
+    $('modal').open
   )
     row = null;
   const city = row
@@ -247,203 +278,228 @@ document.addEventListener(
 );
 window.addEventListener('blur', () => {
   listPointer = null;
+  previewMapCity(null);
   scheduleCityPreview();
 });
 
-function drawCityPreview(used) {
-  if (!previewCity || !$('near').open) return;
-  const color = ringChoices()[+$('sourceRing').value]?.color;
-  if (!color) return;
-  const city = previewCity;
-  let [x, y] = projection(city);
-  const inset =
-    !onMap(city) || covered(x - 6, y - 6, 12, 12) || x < 6 || x > w - 6 || y < 6 || y > h - 6;
+function cityDotRadius(city) {
+  // One population scale for every catalog city, independent of the current view or results.
+  const size = clamp(Math.log10(Math.max(5000, cityPopulation(city)) / 5000) / Math.log10(2000), 0, 1);
+  const zoomScale = 0.78 + 0.22 * clamp(Math.log2(s.z) / Math.log2(maxZoom), 0, 1);
+  return (2 + 6 * size ** 1.4) * zoomScale;
+}
+
+function projectedRingStrokes() {
+  const strokes = [];
+  let previous;
+  const stream = projection.stream({
+    lineStart() { previous = null; },
+    lineEnd() {},
+    point(x, y) {
+      if (previous) {
+        const [u, v] = previous;
+        if (Math.max(x, u) >= 0 && Math.min(x, u) <= w && Math.max(y, v) >= 0 && Math.min(y, v) <= h)
+          strokes.push([u, v, x, y]);
+      }
+      previous = [x, y];
+    },
+  });
+  for (const coordinates of paths) d3.geoStream({ type: 'LineString', coordinates }, stream);
+  return strokes;
+}
+
+function ringTouchesBox(strokes, l, t, right, bottom) {
+  return strokes.some(([x, y, u, v]) => {
+    if (Math.max(x, u) < l || Math.min(x, u) > right || Math.max(y, v) < t || Math.min(y, v) > bottom)
+      return false;
+    const dx = u - x, dy = v - y;
+    const a = dx * (t - y) - dy * (l - x), b = dx * (bottom - y) - dy * (right - x);
+    const c = dx * (t - y) - dy * (right - x), d = dx * (bottom - y) - dy * (l - x);
+    return Math.min(a, b, c, d) <= 0 && Math.max(a, b, c, d) >= 0;
+  });
+}
+
+function cityLabelBox(x, y, radius, width, height, occupied, pins, strokes) {
+  if (width > w - 4 || height > h - 4) return;
+  for (const extra of [0, 8, 17]) {
+    const gap = radius + 3 + extra;
+    for (const [u, t] of [
+      [x + gap, y - height / 2], [x - gap - width, y - height / 2],
+      [x - width / 2, y - gap - height], [x - width / 2, y + gap],
+      [x + gap, y - radius - height], [x - gap - width, y - radius - height],
+      [x + gap, y + radius], [x - gap - width, y + radius],
+    ]) {
+      const l = clamp(u, 2, w - width - 2), right = l + width, bottom = t + height;
+      if (t < 2 || bottom > h - 2 || covered(l, t, width, height) ||
+          (l < x + radius + 1 && right > x - radius - 1 && t < y + radius + 1 && bottom > y - radius - 1) ||
+          occupied.some(([a, b, c, d = 24]) => l < a + c + 2 && right > a - 2 && t < b + d + 2 && bottom > b - 2) ||
+          pins.some(([a, b, r = 5]) => l < a + r && right > a - r && t < b + r && bottom > b - r) ||
+          ringTouchesBox(strokes, l - 2, t - 2, right + 2, bottom + 2)) continue;
+      return [l, t];
+    }
+  }
+}
+
+function cityLeader(x, y, radius, [l, t], width, height, color, strokes) {
+  const u = clamp(x, l, l + width), v = clamp(y, t, t + height);
+  const distance = Math.hypot(u - x, v - y);
+  if (distance < radius + 10) return;
+  const a = x + (u - x) * (radius + 1) / distance;
+  const b = y + (v - y) * (radius + 1) / distance;
+  if (ringTouchesBox(strokes, Math.min(a, u), Math.min(b, v), Math.max(a, u), Math.max(b, v))) return;
+  ctx.lineWidth = 0.8;
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(a, b);
+  ctx.lineTo(u, v);
+  ctx.stroke();
+}
+
+function drawCityLocator(city, band, width) {
+  const radius = Math.min(112, h * 0.24, w * 0.23);
+  const size = 2 * radius;
+  const x = [w / 2, radius + 16, w - radius - 16].find((x) =>
+    !covered(x - radius, 12, size, size + 28)) ?? w / 2;
+  const y = radius + 12;
+  // Frame a little beyond the selected ring. Bound the field for very small or very large rings.
+  const viewAngle = clamp((band.m + band.tol) / R * 1.22, 10 * D, 86 * D);
+  const type = s.proj || '3D Globe';
+  const locator = views[type]()
+    .rotate([-city[0], -city[1]])
+    .translate([x, y])
+    .scale(radius / (type === '3D Globe' ? Math.sin(viewAngle) : viewAngle * projectedScale[type]))
+    .clipExtent([[x - radius, y - radius], [x + radius, y + radius]]);
+  const trace = d3.geoPath(locator, ctx);
   ctx.save();
-  ctx.font = '600 14px "Segoe UI",sans-serif';
-  const width = Math.min(ctx.measureText(city[2]).width + 24, w - 20, 260);
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.clip();
+  ctx.fillStyle = palette[1];
+  ctx.fillRect(x - radius, y - radius, size, size);
+  ctx.beginPath();
+  trace(roughLand);
+  ctx.fillStyle = palette[3];
+  ctx.fill();
+  ctx.beginPath();
+  trace(roughBorders);
+  ctx.strokeStyle = palette[8];
+  ctx.lineWidth = 0.7;
+  ctx.stroke();
+  ctx.beginPath();
+  trace({ type: 'LineString', coordinates: Array.from({ length: 361 }, (_, i) => dest(band.p, band.m, i * D)) });
+  ctx.strokeStyle = band.color;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.restore();
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.strokeStyle = palette[10];
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  return { x, y, box: [x - width / 2, y + radius - 4] };
+}
+
+function drawCityPreview(used, strokes, band) {
+  const city = activeCityPreview();
+  if (!city || !band || !$('near').open) return;
+  const { color } = band;
+  let [x, y] = projection(city);
+  const radius = cityDotRadius(city) + 1.6;
+  const height = 22;
+  ctx.save();
+  ctx.font = palette[13].replace(/^(?:bold )?[\d.]+px/, '600 13px');
+  const width = Math.min(ctx.measureText(city[2]).width + 16, w - 12, 260);
+  const inset = !onMap(city) || covered(x - radius, y - radius, radius * 2, radius * 2);
   let box;
   if (inset) {
-    // Keep the main view still, even for cities on the far side of the globe.
-    const radius = Math.min(68, h * 0.2, w * 0.18);
-    x = w / 2;
-    y = radius + 20;
-    const locator = d3
-      .geoOrthographic()
-      .rotate([-city[0], -city[1]])
-      .translate([x, y])
-      .scale(radius);
-    const trace = d3.geoPath(locator, ctx);
-    ctx.beginPath();
-    trace(sphere);
-    ctx.fillStyle = '#cee1ea';
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.beginPath();
-    trace(roughLand);
-    ctx.fillStyle = '#739689';
-    ctx.fill();
-    ctx.beginPath();
-    trace(roughBorders);
-    ctx.strokeStyle = '#ffffff99';
-    ctx.lineWidth = 0.6;
-    ctx.stroke();
-    box = [x - width / 2, y + radius - 6];
+    ({ x, y, box } = drawCityLocator(city, band, width));
   } else {
-    const candidates = [];
-    for (let offset of [0, 20, 40]) {
-      for (let [u, v] of [
-        [x - width / 2, y - 47 - offset],
-        [x - width / 2, y + 19 + offset],
-        [x + 18 + offset, y - 14],
-        [x - width - 18 - offset, y - 14],
-      ]) {
-        let l = clamp(u, 4, w - width - 4);
-        if (
-          v < 4 ||
-          v + 28 > h - 4 ||
-          covered(l, v, width, 28) ||
-          (l < x + 12 && l + width > x - 12 && v < y + 12 && v + 28 > y - 12)
-        )
-          continue;
-        candidates.push([l, v]);
-      }
-    }
-    const clear = ([l, t]) =>
-      !used.some(([a, b, c, height = 24]) => l < a + c && l + width > a && t < b + height + 1 && t + 28 > b);
-    box = candidates.find(clear) || candidates[0] || [w / 2 - width / 2, 10];
+    box = cityLabelBox(x, y, radius, width, height, used, [], strokes) ||
+      cityLabelBox(x, y, radius, width, height, [], [], []);
   }
-  const [l, t] = box;
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = color;
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(clamp(x, l + 6, l + width - 6), clamp(y, t, t + 28));
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(x, y, 14, 0, 2 * Math.PI);
-  ctx.fillStyle = color + '55';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(x, y, 8, 0, 2 * Math.PI);
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
   ctx.fillStyle = color;
   ctx.fill();
-  ctx.strokeStyle = 'white';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = palette[10];
+  ctx.lineWidth = 1.2;
   ctx.stroke();
-  ctx.beginPath();
-  ctx.roundRect(l, t, width, 28, 7);
-  ctx.fillStyle = '#102e38';
-  ctx.fill();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'white';
-  ctx.fillText(city[2], l + width / 2, t + 14, width - 12);
+  if (box) {
+    const [l, t] = box;
+    if (!inset) cityLeader(x, y, radius, box, width, height, color, strokes);
+    ctx.beginPath();
+    ctx.roundRect(l, t, width, height, 6);
+    const light = d3.lab(palette[10]).l > 50;
+    ctx.fillStyle = light ? palette[12] : palette[10];
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = light ? palette[10] : palette[12];
+    ctx.fillText(city[2], l + width / 2, t + height / 2, width - 8);
+  }
   ctx.restore();
 }
 
 function visibleHighlights() {
-  return nearMatches
-    .slice(0, +$('count').value)
-    .filter(({ city }) => onMap(city))
-    .slice(0, 10);
+  const count = +$('count').value;
+  const listed = count === allNearbyCount || count === inViewNearby ? nearMatches : nearMatches.slice(0, count);
+  return listed.filter(({ city }) => onMap(city));
 }
-function drawHalos(used, anchors) {
+
+function drawMatchedCities(used, anchors, candidates, strokes, band, dotsOnly = false) {
   pinnedCities.clear();
-  if (!$('near').open || !$('halos').checked) return;
-  let color = ringChoices()[+$('sourceRing').value]?.color;
-  if (!color) return;
-  let candidates = nearMatches.slice(0, +$('count').value).filter(({ city }) => onMap(city)),
-    visible = candidates
-      .filter((v) => v.city !== previewCity)
-      .slice(0, previewCity && onMap(previewCity) ? 9 : 10),
-    crowded = candidates.length > 10;
-  let pins = visible.map(({ city }) => projection(city));
-  ctx.save();
-  ctx.font = '12px "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.lineJoin = 'round';
-  let names = [];
-  for (let [i, { city }] of visible.entries()) {
-    let [u, v] = pins[i],
-      grad = ctx.createRadialGradient(u, v, 1, u, v, 12);
-    grad.addColorStop(0, color + 'c0');
-    grad.addColorStop(0.55, color + '66');
-    grad.addColorStop(1, color + '00');
-    ctx.fillStyle = grad;
+  if (!candidates.length || !band) return;
+  const { color } = band, active = activeCityPreview();
+  highlightMarkers = candidates.map(({ city }) => [city, ...projection(city), cityDotRadius(city)]);
+  if (dotsOnly) {
+    // One fill for live matches. Full label placement and the list refresh on release.
     ctx.beginPath();
-    ctx.arc(u, v, 12, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(u, v, 5, 0, 2 * Math.PI);
-    ctx.stroke();
+    for (const [city, x, y, radius] of highlightMarkers) {
+      pinnedCities.add(city);
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    }
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(u, v, 2.6, 0, 7);
     ctx.fill();
-    pinnedCities.set(city, color);
-    if (cityLabels.some((b) => b[3] === city)) continue;
-    let width = ctx.measureText(city[2]).width + 8,
-      box;
-    for (let step = 0; step < (crowded ? 2 : 12) && !box; step++) {
-      let y = step * 19;
-      for (let [dx, dy] of [
-        [10, -9 - y],
-        [-width - 10, -9 - y],
-        [-width / 2, 10 + y],
-        [-width / 2, -28 - y],
-        [10, -26 - y],
-        [-width - 10, -26 - y],
-        [10, 10 + y],
-        [-width - 10, 10 + y],
-      ]) {
-        let l = clamp(u + dx, 2, w - width - 2),
-          t = v + dy;
-        if (covered(l, t, width, 18) || t < 1 || t + 18 > h || (l + width > w - 52 && t > h - 190))
-          continue;
-        if (
-          used.some(
-            ([x, j, k, height = 24]) => l < x + k + 3 && l + width > x - 3 && t + 18 > j && t < j + height + 1,
-          ) ||
-          cityLabels.some(([x, j, k]) => l < x + k && l + width > x && t + 18 > j && t < j + 19)
-        )
-          continue;
-        let blocks = ([x, j]) => x > l - 7 && x < l + width + 7 && j > t - 7 && j < t + 25;
-        if (
-          anchors.some(blocks) ||
-          pins.some(blocks) ||
-          edgeBoxes.some(([x, j]) => x > l - 20 && x < l + width + 20 && Math.abs(t + 9 - j) < 16)
-        )
-          continue;
-        box = [l, t, width];
-        break;
-      }
-    }
-    if (!box && crowded) continue;
-    let [l, t] = box || [clamp(u + 10, 2, w - width - 2), clamp(v - 25, 1, h - 19)];
-    used.push([l, t, width]);
-    if (Math.hypot(clamp(u, l, l + width) - u, clamp(v, t, t + 18) - v) > 22) {
-      ctx.strokeStyle = palette[12];
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(u, v);
-      ctx.lineTo(clamp(u, l, l + width), clamp(v, t, t + 18));
-      ctx.stroke();
-    }
-    names.push([city[2], l + 4, t + 13]);
+    return;
   }
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = palette[10];
-  ctx.fillStyle = color;
-  for (let [name, x, y] of names) {
-    ctx.strokeText(name, x, y);
-    ctx.fillText(name, x, y);
+  const pins = [...highlightMarkers.map(([, x, y, radius]) => [x, y, radius + 2]), ...anchors];
+  const matched = new Set(candidates.map(({ city }) => city));
+  const ordinary = cityLabels.filter(([, , , city]) => city !== active && !matched.has(city))
+    .map(([l, t, width]) => [l, t, width, 15]);
+  const occupied = [...used, ...ordinary];
+  ctx.save();
+  ctx.font = palette[13];
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const height = 15;
+  for (const [city, x, y, radius] of highlightMarkers) {
+    pinnedCities.add(city);
+    if (city === active) continue;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    ctx.fillStyle = color;
+    ctx.fill();
+    const width = ctx.measureText(city[2]).width + 4;
+    const localStrokes = strokes.filter(([u, v, a, b]) =>
+      Math.min(u, a) < x + width + 36 && Math.max(u, a) > x - width - 36 &&
+      Math.min(v, b) < y + 45 && Math.max(v, b) > y - 45);
+    const box = cityLabelBox(x, y, radius, width, height, occupied, pins, localStrokes);
+    if (!box) continue;
+    const [l, t] = box;
+    const label = [l, t, width, height];
+    occupied.push(label);
+    used.push(label);
+    cityLeader(x, y, radius, box, width, height, color, localStrokes);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = palette[10];
+    ctx.fillStyle = color;
+    ctx.strokeText(city[2], l + 2, t + height / 2);
+    ctx.fillText(city[2], l + 2, t + height / 2);
   }
   ctx.restore();
 }
@@ -488,15 +544,17 @@ function updateBandSlider(m) {
   const { low, high, meters } = bandSettings(m),
     slider = $('tolerance');
   const label = (n) => Number(n.toFixed(2)) + ' ' + s.unit;
-  slider.min = low;
-  slider.max = high;
-  slider.step = 1;
-  slider.disabled = high <= low;
-  slider.value = clamp(Math.round(meters / factor()), low, high);
-  $('tolUnit').textContent = label(meters / factor());
-  slider.setAttribute('aria-valuetext', $('tolUnit').textContent);
-  $('bandMin').textContent = label(low);
-  $('bandMax').textContent = label(high);
+  if (+slider.min !== low) slider.min = low;
+  if (+slider.max !== high) slider.max = high;
+  if (slider.disabled !== (high <= low)) slider.disabled = high <= low;
+  const value = clamp(Math.round(meters / factor()), low, high);
+  if (+slider.value !== value) slider.value = value;
+  const tolerance = label(meters / factor());
+  if (slider.getAttribute('aria-valuetext') !== tolerance) slider.setAttribute('aria-valuetext', tolerance);
+  for (const [id, text] of [['tolUnit', tolerance], ['bandMin', label(low)], ['bandMax', label(high)]]) {
+    const el = $(id);
+    if (el.textContent !== text) el.textContent = text;
+  }
   return meters;
 }
 function nearbyAvailable() {
@@ -537,18 +595,57 @@ function drawSearchBand() {
 }
 
 const candidatesInBand = createCityIndex(cities, R, dist);
+function denseDragMatches(band) {
+  if (!drag?.moved || !drag.key || drag.ringPoint || +$('count').value !== allNearbyCount) return null;
+  const hits = candidatesInBand(band.p, band.m, band.tol);
+  if (hits.length < 100 && !drag.deferNearbyDetails) return null;
+  drag.deferNearbyDetails = true;
+  return hits.filter(({ city }) => onMap(city));
+}
 let lastNearKey = '',
   displayRows = new Map();
+const placeCatalogHelp = 'Natural Earth selects places for regional significance and includes a sampling of smaller towns in sparsely populated areas.';
+let nearbyGlobalPreference = false;
+function syncNearbyScope(count) {
+  const input = $('global'), scope = $('nearScope');
+  if (!input.disabled) nearbyGlobalPreference = input.checked;
+  const explanation = count === allNearbyCount ? 'All always includes matches worldwide.' :
+    count === inViewNearby ? 'In view only includes matches visible on the map.' : '';
+  input.disabled = !!explanation;
+  input.checked = explanation ? count === allNearbyCount : nearbyGlobalPreference;
+  scope.title = explanation;
+  scope.setAttribute('aria-description', explanation);
+  scope.tabIndex = explanation ? 0 : -1;
+}
+$('nearStatus').title = placeCatalogHelp;
+for (const id of ['nearStatus', 'nearScope']) {
+  const control = $(id);
+  control.onfocus = () => {
+    if (!control.title) return;
+    const tip = $('tip');
+    tip.textContent = control.title;
+    tip.hidden = false;
+    positionPopup(tip, control, true);
+  };
+  control.onblur = hideTip;
+}
 function nearby(band) {
   if (!$('near').open || !nearbyAvailable()) {
     listPointer = null;
+    previewMapCity(null);
     scheduleCityPreview();
     return;
   }
+  if (drag?.deferNearbyDetails && +$('count').value === allNearbyCount) return;
   // Reuse the band already computed for this frame, including the slider update.
   const { p, m, color } = band || syncOptions('sourceRing', ringChoices());
   const tol = band?.tol ?? updateBandSlider(m);
-  const worldwide = $('global').checked;
+  const count = +$('count').value;
+  const all = count === allNearbyCount;
+  const inView = count === inViewNearby;
+  const sort = $('nearSort').value;
+  syncNearbyScope(count);
+  const worldwide = all || $('global').checked;
   $('places').style.setProperty('--ring-color', color);
   const hits = candidatesInBand(p, m, tol);
   const key = [
@@ -558,13 +655,16 @@ function nearby(band) {
     tol,
     s.unit,
     !!s.c,
-    $('count').value,
+    count,
+    sort,
     worldwide,
     worldwide ? '' : cacheKey,
   ].join('|');
   if (key === lastNearKey) return;
   lastNearKey = key;
-  const rows = worldwide ? hits : hits.filter(({ city }) => onMap(city));
+  const matches = worldwide ? hits : hits.filter(({ city }) => onMap(city));
+  const rows = sort === 'distance'
+    ? matches.slice().sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta)) : matches;
   const offscreen = hits.length - rows.length;
   nearMatches = rows;
   function populationDetail(city) {
@@ -598,11 +698,12 @@ function nearby(band) {
   // Keep existing nodes (and their keyboard focus) when a city stays on the list.
   const list = $('places'),
     next = new Map();
-  const shown = rows.slice(0, +$('count').value);
+  const shown = all || inView ? rows : rows.slice(0, count);
   for (const [i, { city, delta }] of shown.entries()) {
     let entry = displayRows.get(city);
     if (!entry) {
       const li = document.createElement('li');
+      li.tabIndex = -1;
       li.innerHTML =
         '<div><b></b><span></span><span class="population"></span><span></span></div><button title="Center options">+ Center</button>';
       const [name, region, population, distance] = li.firstChild.children;
@@ -635,9 +736,10 @@ function nearby(band) {
   const status = rows.length
     ? rows.length +
       (rows.length === 1 ? ' match' : ' matches') +
+      (all ? ' worldwide' : inView ? ' in view' : '') +
       (s.c ? ' · Both centers in use' : '')
     : offscreen
-      ? 'No matches in view. Try zooming out or include cities outside the map view.'
+      ? 'No matches in view. Try zooming out or choose All.'
       : tol < bandSettings(m).high * factor() - 0.001
         ? 'No matches. Try a wider distance band.'
         : 'No matches within this distance. Try a different ring or center.';
@@ -705,8 +807,9 @@ $('tolerance').oninput = () => {
   nearby();
   queue();
 };
-for (let id of ['sourceRing', 'global', 'count', 'halos'])
+for (let id of ['sourceRing', 'global', 'count', 'nearSort', 'halos'])
   $(id).oninput = () => {
+    previewMapCity(null);
     nearby();
     queue();
   };
