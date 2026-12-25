@@ -759,6 +759,12 @@ function replay() {
       check(s.degrees === 1 && gridDrawn && !edgeBoxes.length, 'Legacy hidden labels did not retain grid lines');
       $('degrees').click();
       check(load(viewCode()) && s.degrees === 2, 'The hidden grid setting did not survive a shared view');
+      check(load(encodeView({ ...s, degrees: true })), 'The legacy visible coordinate setting did not load');
+      ui();
+      gridDrawn = false;
+      cacheKey = '';
+      draw();
+      check(s.degrees === 0 && gridDrawn && edgeBoxes.length, 'Legacy visible labels did not retain the full grid');
     } finally {
       paint = paintGrid;
     }
